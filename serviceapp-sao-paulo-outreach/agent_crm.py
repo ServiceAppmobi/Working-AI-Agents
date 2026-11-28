@@ -182,14 +182,8 @@ def reject_campaign(ids):
    update(r["leadid"],{fld("status"):"rejected"})
    rejected+=1
  print(f"Campaign rejected in CRM: {rejected}")
-def send_campaign(ids=None):
- rows=[r for r in leads_today("approved") if (not ids or r["leadid"] in ids) and not r.get(fld("suppressed")) and role_email(r.get("emailaddress1"))]
- senttoday=len(leads_today("sent"));rows=rows[:max(0,MAX_SEND-senttoday)]
- if not rows:raise RuntimeError("No approved leads or daily cap reached.")
- play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://apps.apple.com/ie/app/pl-serviceapp/id1253478797");count=0
- for r in rows:
-  update(r["leadid"],{fld("status"):"sending"})
-  body=f"""<!doctype html>
+def render_email(play,apple):
+ return f"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ServiceApp</title>
 <style>@media only screen and (max-width:600px){{.outer{{padding:10px!important}}.card{{border-radius:24px!important}}.content{{padding-left:24px!important;padding-right:24px!important}}.hero-title{{font-size:42px!important;line-height:1.04!important}}.store{{display:block!important;width:auto!important;margin:10px 0!important}}.cta{{font-size:22px!important}}}}</style></head>
 <body style="margin:0;padding:0;background:#edf2f7;font-family:Arial,Helvetica,sans-serif;color:#0b1729;">
@@ -217,6 +211,19 @@ def send_campaign(ids=None):
 <p style="font-size:21px;font-weight:700;color:#0b1729;margin:0 0 6px;">ServiceApp</p>
 <p style="font-size:14px;color:#8294b2;margin:0;">office@serviceapp.mobi • serviceapp.mobi • São Paulo</p>
 </td></tr></table></td></tr></table></body></html>"""
+def send_test_email():
+ play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp")
+ apple=os.getenv("APP_APPLE_URL","https://apps.apple.com/ie/app/pl-serviceapp/id1253478797")
+ resend(os.getenv("ADMIN_EMAIL"),"ServiceApp — teste do novo email",render_email(play,apple),"Email de teste do template ServiceApp. Nenhuma mensagem foi enviada a prestadores.")
+ print("Test email sent only to ADMIN_EMAIL; no prospect emails sent.")
+def send_campaign(ids=None):
+ rows=[r for r in leads_today("approved") if (not ids or r["leadid"] in ids) and not r.get(fld("suppressed")) and role_email(r.get("emailaddress1"))]
+ senttoday=len(leads_today("sent"));rows=rows[:max(0,MAX_SEND-senttoday)]
+ if not rows:raise RuntimeError("No approved leads or daily cap reached.")
+ play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://apps.apple.com/ie/app/pl-serviceapp/id1253478797");count=0
+ for r in rows:
+  update(r["leadid"],{fld("status"):"sending"})
+  body=render_email(play,apple)
   try:
    res=resend(r["emailaddress1"],"ServiceApp — serviços sem mensalidade",body)
    update(r["leadid"],{fld("status"):"sent",fld("lastsentat"):datetime.datetime.now(datetime.timezone.utc).isoformat(),fld("resendid"):res.get("id"),fld("deliverystatus"):"sent"});count+=1;time.sleep(2)
@@ -267,4 +274,5 @@ if __name__=="__main__":
   ids=sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else []
   send_campaign(approve_campaign(ids))
  elif cmd=="reject":reject_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else [])
+ elif cmd=="test-email":send_test_email()
  else:{"test":test_crm,"collect":collect,"propose":propose,"sync":sync}.get(cmd,lambda:print("Usage test|collect|propose|send [ids]|approve-send ids|reject ids|sync"))()
