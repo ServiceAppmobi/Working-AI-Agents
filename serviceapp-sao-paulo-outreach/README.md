@@ -25,6 +25,23 @@ Create GitHub repository secrets:
 
 The Render Free Postgres database created for this project expires on **2026-12-28**. Export/migrate data or upgrade before then; free database is temporary. Do not send campaigns until required secrets are set and test email is successful.
 
+## Add repository secrets
+In GitHub open **Settings → Secrets and variables → Actions → New repository secret**. Add the following. Never paste passwords or API keys into a chat or commit them into files.
+
+| Secret name | Value |
+|---|---|
+| `TAVILY_API_KEY` | Tavily API key from its dashboard |
+| `RESEND_API_KEY` | Resend API key |
+| `DATABASE_URL` | Render Postgres **External Database URL** from the database dashboard |
+| `ADMIN_EMAIL` | Suggested approval inbox: `reports@serviceapp.mobi` |
+| `EMAIL_FROM` | Verified sender: `ServiceApp <office@serviceapp.mobi>` (confirm sender/domain is verified in Resend) |
+| `APP_PLAY_URL` | `https://play.google.com/store/apps/details?id=pl.serviceapp` |
+| `APP_APPLE_URL` | Actual App Store URL if published; leave unset until then (temporary info link is shown) |
+
+After setting secrets, open the repository **Actions** tab and ensure Actions are enabled. Run the daily collection workflow manually once to test the discovery + owner email path. Check that the approval report reaches the inbox. Do **not** run the send workflow until the candidate list and legal basis/opt-out are reviewed.
+
+The send workflow is manual: open the daily approval email → click the GitHub Actions link → select **Run workflow** → enter `SEND` in the required confirmation field → click **Run workflow`. No email recipients are sent until that explicit run.
+
 ## Daily schedule
 GitHub Actions runs at 12:00 UTC (09:00 São Paulo) to discover up to 20 candidates, update the database, and email a proposal for up to 10 eligible contacts. You can run collection manually.
 
