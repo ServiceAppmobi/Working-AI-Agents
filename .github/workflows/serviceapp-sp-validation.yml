@@ -16,8 +16,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Syntax check
-        run: python -m py_compile serviceapp-sao-paulo-outreach/agent.py
+        run: python -m py_compile serviceapp-sao-paulo-outreach/agent_crm.py
       - name: Install dependencies
         run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
       - name: Check CLI entry point
-        run: python serviceapp-sao-paulo-outreach/agent.py
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py
