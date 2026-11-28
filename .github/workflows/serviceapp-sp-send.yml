@@ -24,10 +24,14 @@ jobs:
       - run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
       - name: Send only today's proposed campaign
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+          CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
           APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
-        run: python serviceapp-sao-paulo-outreach/agent.py send
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py send
