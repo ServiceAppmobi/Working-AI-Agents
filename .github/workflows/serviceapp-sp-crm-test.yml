@@ -1,0 +1,22 @@
+name: ServiceApp SP — test Dynamics connection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  crm-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
+      - name: Test Dataverse connection (read-only)
+        env:
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py test
