@@ -48,7 +48,8 @@ def test_crm():
  expected={fld(x).lower() for x in ["city","category","sourceurl","whatsapppublic","status","discoveredat","confidence","suppressed","suppressionreason","deliverystatus","lastsentat","resendid"]}
  missing=sorted(expected-actual)
  print(f"Lead metadata attributes read: {len(actual)}")
- print("ServiceApp custom columns detected: "+(", ".join(sorted(set(custom))) or "none"))
+ print("Custom columns detected (cr*): "+(", ".join(sorted(x for x in actual if x.startswith("cr"))) or "none"))
+ print("Sample logical names: "+", ".join(sorted(actual)[:35]))
  if missing:raise RuntimeError("Expected columns not matched: "+", ".join(missing))
  print("All 12 ServiceApp Lead columns: OK")
  print("No records created or emails sent.")
