@@ -1,0 +1,28 @@
+name: ServiceApp SP — approval button smoke test
+on:
+  workflow_dispatch:
+    inputs:
+      decision:
+        description: Test decision action
+        required: true
+        type: string
+      campaign_ids:
+        description: Synthetic test IDs only
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  smoke-test:
+    if: (inputs.decision == 'test_approve' || inputs.decision == 'test_disapprove') && inputs.campaign_ids != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate dry-run request
+        env:
+          DECISION: ${{ inputs.decision }}
+          CAMPAIGN_IDS: ${{ inputs.campaign_ids }}
+        run: |
+          echo "ServiceApp approval button smoke test"
+          echo "Decision route accepted: ${DECISION}"
+          echo "Synthetic IDs received: ${CAMPAIGN_IDS}"
+          echo "DRY RUN ONLY: no CRM credentials loaded, no CRM records changed, no emails sent."
