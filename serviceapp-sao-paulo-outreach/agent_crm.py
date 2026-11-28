@@ -33,12 +33,23 @@ def test_crm():
  if r.status_code!=200:raise RuntimeError(f"Dataverse HTTP {r.status_code}: {r.text[:500]}")
  print("Dataverse connection: OK")
  print("Lead table read permission: OK")
- meta=requests.get(base()+"/EntityDefinitions(LogicalName='lead')/Attributes",headers=h,params={"$select":"LogicalName","$top":"5000"},timeout=30)
- if meta.status_code!=200:raise RuntimeError(f"Lead metadata HTTP {meta.status_code}: {meta.text[:500]}")
- actual={a.get("LogicalName") for a in meta.json().get("value",[])}
- expected={fld(x) for x in ["city","category","sourceurl","whatsapppublic","status","discoveredat","confidence","suppressed","suppressionreason","deliverystatus","lastsentat","resendid"]}
+ meta_url=base()+"/EntityDefinitions(LogicalName='lead')/Attributes"
+ actual=set();custom=[]
+ while meta_url:
+  meta=requests.get(meta_url,headers=h,params={"$select":"LogicalName","$top":"5000"} if "?" not in meta_url else None,timeout=30)
+  if meta.status_code!=200:raise RuntimeError(f"Lead metadata HTTP {meta.status_code}: {meta.text[:500]}")
+  page=meta.json()
+  for a in page.get("value",[]):
+   logical=next((v for k,v in a.items() if k.lower()=="logicalname"),None)
+   if logical:
+    actual.add(logical.lower())
+    if str(logical).lower().startswith("cr841_"):custom.append(str(logical))
+  meta_url=page.get("@odata.nextLink")
+ expected={fld(x).lower() for x in ["city","category","sourceurl","whatsapppublic","status","discoveredat","confidence","suppressed","suppressionreason","deliverystatus","lastsentat","resendid"]}
  missing=sorted(expected-actual)
- if missing:raise RuntimeError("Missing Lead columns: "+", ".join(missing))
+ print(f"Lead metadata attributes read: {len(actual)}")
+ print("ServiceApp custom columns detected: "+(", ".join(sorted(set(custom))) or "none"))
+ if missing:raise RuntimeError("Expected columns not matched: "+", ".join(missing))
  print("All 12 ServiceApp Lead columns: OK")
  print("No records created or emails sent.")
 def get_email(e):
