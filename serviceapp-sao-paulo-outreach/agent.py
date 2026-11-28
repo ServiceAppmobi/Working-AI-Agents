@@ -130,7 +130,7 @@ def collect():
             for candidate in extract_candidates(page,url,title,snippet):
                 try:
                     with db() as c:
-                        c.execute("""INSERT INTO outreach_contacts(company,category,email,phone,whatsapp_public,source_url,source_title,classification,confidence,status)
+                        inserted=c.execute("""INSERT INTO outreach_contacts(company,category,email,phone,whatsapp_public,source_url,source_title,classification,confidence,status)
                           VALUES(%s,%s,%s,%s,%s,%s,%s,'business_provider',%s,'new')
                           ON CONFLICT(email) DO NOTHING RETURNING id""",
                           (candidate["company"],candidate["category"],candidate["email"],candidate["phone"],candidate["whatsapp"],candidate["source_url"],candidate["source_title"],candidate["confidence"])).fetchone()
@@ -138,8 +138,8 @@ def collect():
                         added+=1
                 except Exception as e:
                     # Unique constraint prevents duplicates; ignore candidate-level failures.
-                    print("Candidate skipped:",str(e)[:100])
-                if added>=MAX_DAILY_COLLECT: break
+                    print("Candidate skipped due to duplicate or database validation.")
+                if added>=remaining: break
     print(f"Collected candidates: {added} (daily cap {MAX_DAILY_COLLECT})")
 
 def email_html(rows, campaign_date, approve_url):
