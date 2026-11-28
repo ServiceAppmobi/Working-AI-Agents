@@ -21,16 +21,24 @@ jobs:
         run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
       - name: Collect public business candidates
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+          CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
-        run: python serviceapp-sao-paulo-outreach/agent.py collect
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py collect
       - name: Send approval email to owner (no campaign sends)
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+          CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
           APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python serviceapp-sao-paulo-outreach/agent.py propose
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py propose
