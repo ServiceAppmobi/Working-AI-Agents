@@ -26,6 +26,14 @@ def api(method,path,payload=None,params=None):
  r=requests.request(method,base()+path,headers=h,json=payload,params=params,timeout=45)
  if r.status_code not in (200,201,204):raise RuntimeError(f"Dataverse HTTP {r.status_code}: {r.text[:500]}")
  return r.json() if r.text else {}
+def test_crm():
+ access=token()
+ h={"Authorization":"Bearer "+access,"Accept":"application/json","OData-Version":"4.0","OData-MaxVersion":"4.0"}
+ r=requests.get(base()+"/leads",headers=h,params={"$select":"leadid","$top":"1"},timeout=30)
+ if r.status_code!=200:raise RuntimeError(f"Dataverse HTTP {r.status_code}: {r.text[:500]}")
+ print("Dataverse connection: OK")
+ print("Lead table read permission: OK")
+ print("No records created or emails sent.")
 def get_email(e):
  e=e.replace("'","''");return api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid,emailaddress1","$top":"1"}).get("value",[])
 def leads_today(status=None):
@@ -134,4 +142,4 @@ def sync():
  print("Events synced into CRM:",n)
 if __name__=="__main__":
  cmd=sys.argv[1] if len(sys.argv)>1 else ""
- {"collect":collect,"propose":propose,"send":send_campaign,"sync":sync}.get(cmd,lambda:print("Usage collect|propose|send|sync"))()
+ {"test":test_crm,"collect":collect,"propose":propose,"send":send_campaign,"sync":sync}.get(cmd,lambda:print("Usage test|collect|propose|send|sync"))()
