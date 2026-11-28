@@ -17,6 +17,10 @@ jobs:
       - run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
       - name: Sync Resend delivery events
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+          CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-        run: python serviceapp-sao-paulo-outreach/agent.py sync
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py sync
