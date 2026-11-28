@@ -4,7 +4,7 @@ Daily lead discovery/review outreach for ServiceApp in São Paulo. Dynamics 365 
 
 ## CRM storage
 
-Leads are created in the Dynamics Lead entity using native fields (companyname, emailaddress1, telephone1, websiteurl, subject, description) plus custom columns below. Create these columns in the Lead table first; prefix defaults to `new_`, customize GitHub secret `CRM_FIELD_PREFIX` to your tenant's publisher prefix.
+Leads are created in the Dynamics Lead entity using native fields (companyname, emailaddress1, telephone1, websiteurl, subject, description) plus custom columns below. Create these columns in the Lead table first; this environment uses publisher prefix `cr841_`. The City field is mapped to the existing logical column `cr841_displayname`; override with `CRM_FIELD_CITY` if needed. Set GitHub secret `CRM_FIELD_PREFIX` to `cr841_` (include trailing underscore).
 
 | Suffix (prefix + suffix) | Type | Purpose |
 |---|---|---|
@@ -28,7 +28,8 @@ Required:
 - DATAVERSE_TENANT_ID — Entra tenant ID
 - DATAVERSE_CLIENT_ID — Entra app registration ID
 - DATAVERSE_CLIENT_SECRET — client secret
-- CRM_FIELD_PREFIX — optional, default new_ (include trailing underscore)
+- CRM_FIELD_PREFIX — set to `cr841_` for Hexagon DSD Ltd (include trailing underscore)
+- CRM_FIELD_CITY — optional override; defaults to `cr841_displayname` in this environment
 - TAVILY_API_KEY, RESEND_API_KEY, ADMIN_EMAIL, EMAIL_FROM
 - APP_PLAY_URL, APP_APPLE_URL
 
