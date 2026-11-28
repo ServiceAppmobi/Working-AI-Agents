@@ -121,7 +121,11 @@ def report(rows,approve):
    digits=re.sub("\\D","",r["telephone1"]);msg=f"Olá, o ServiceApp conecta prestadores a clientes, sem mensalidade/comissão. App: {play}";wa=f'<a href="https://wa.me/55{digits}?text={quote(msg)}">WhatsApp draft</a>'
   src=r.get(fld("sourceurl")) or r.get("websiteurl") or ""
   tab.append(f'<tr><td>{i}</td><td>{html.escape(r.get("companyname") or "")}</td><td>{html.escape(r.get("emailaddress1") or "")}</td><td><a href="{html.escape(src)}">Source</a> {wa}</td></tr>')
- return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review and manually confirm in Actions:</p><a href="{approve}">Approval workflow</a>'
+ admin_email=html.escape(os.getenv("ADMIN_EMAIL",""),quote=True)
+ disapprove=f"mailto:{admin_email}?subject={quote('ServiceApp SP campaign disapproved '+TODAY)}"
+ approve_button=f'<a href="{html.escape(approve,quote=True)}" style="display:inline-block;background:#1677FF;color:#FFFFFF;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;border-radius:6px;margin:6px;">Approve</a>'
+ disapprove_button=f'<a href="{disapprove}" style="display:inline-block;background:#FFFFFF;color:#1677FF;border:2px solid #1677FF;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:12px 26px;border-radius:6px;margin:6px;">Disapprove</a>'
+ return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review the contacts and choose:</p><div style="margin:24px 0;">{approve_button}{disapprove_button}</div><p style="font-size:12px;color:#666;">Approve opens the campaign workflow for manual confirmation. Disapprove opens an email to the campaign owner. One-click automated approval/rejection will be wired in a separate implementation.</p>'
 def propose():
  rows=[x for x in leads_today("new") if not x.get(fld("suppressed")) and role_email(x.get("emailaddress1"))][:MAX_SEND]
  if not rows:print("No eligible CRM contacts.");return
