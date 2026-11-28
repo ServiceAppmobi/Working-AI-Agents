@@ -18,7 +18,7 @@ def decode_token(token):
   raw=base64.urlsafe_b64decode(payload_part+"="*((4-len(payload_part)%4)%4))
   data=json.loads(raw)
   if int(data.get("exp",0))<int(time.time()):raise ValueError("Token expired")
-  if data.get("action") not in ("approve","disapprove"):raise ValueError("Action invalid")
+  if data.get("action") not in ("approve","disapprove","test_approve","test_disapprove"):raise ValueError("Action invalid")
   ids=data.get("ids")
   if not isinstance(ids,list) or not ids or len(ids)>10 or any(not UUID_RE.match(str(i)) for i in ids):raise ValueError("Campaign IDs invalid")
   return data
@@ -55,7 +55,10 @@ def decide():
  except ValueError as e:return page(str(e)),400
  ids=",".join(data["ids"])
  try:
-  if data["action"]=="approve":
+  if data["action"] in ("test_approve","test_disapprove"):
+   dispatch("serviceapp-sp-approval-smoke.yml",{"decision":data["action"],"campaign_ids":ids})
+   msg="TEST ONLY: the approval button workflow was triggered. No CRM records were changed and no prospect emails were sent."
+  elif data["action"]=="approve":
    dispatch(SEND_WORKFLOW,{"confirm_send":"SEND","campaign_ids":ids})
    msg="Approval confirmed. GitHub Actions was triggered for this selected campaign. Check your admin report for the send result."
   else:
