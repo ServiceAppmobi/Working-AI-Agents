@@ -1,0 +1,22 @@
+name: ServiceApp SP — delivery and suppression sync
+on:
+  schedule:
+    - cron: "30 12 * * *" # 09:30 Sao Paulo
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
+      - name: Sync Resend delivery events
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: python serviceapp-sao-paulo-outreach/agent.py sync
