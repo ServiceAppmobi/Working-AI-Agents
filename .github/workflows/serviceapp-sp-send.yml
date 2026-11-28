@@ -3,7 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       confirm_send:
-        description: Type SEND to confirm today's approved campaign
+        description: Confirmation flag
+        required: true
+        type: string
+      campaign_ids:
+        description: Comma-separated CRM lead IDs approved by owner
         required: true
         type: string
 permissions:
@@ -13,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   send:
-    if: inputs.confirm_send == 'SEND'
+    if: inputs.confirm_send == 'SEND' && inputs.campaign_ids != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,4 +38,4 @@ jobs:
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
           APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
-        run: python serviceapp-sao-paulo-outreach/agent_crm.py send
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py approve-send "${{ inputs.campaign_ids }}"
