@@ -13,7 +13,10 @@ def base():
  u=os.getenv("DATAVERSE_URL","").strip().rstrip("/")
  if not u:raise RuntimeError("DATAVERSE_URL missing")
  return u+"/api/data/v9.2"
-def fld(name):return os.getenv("CRM_FIELD_PREFIX","new_")+"serviceapp"+name
+def fld(name):
+ prefix=os.getenv("CRM_FIELD_PREFIX","cr841_")
+ if name=="city":return os.getenv("CRM_FIELD_CITY",prefix+"displayname")
+ return prefix+"serviceapp"+name
 def token():
  tenant=os.getenv("DATAVERSE_TENANT_ID");client=os.getenv("DATAVERSE_CLIENT_ID");secret=os.getenv("DATAVERSE_CLIENT_SECRET");org=os.getenv("DATAVERSE_URL","").rstrip("/")
  if not all([tenant,client,secret,org]):raise RuntimeError("Missing DATAVERSE_URL/TENANT_ID/CLIENT_ID/CLIENT_SECRET")
