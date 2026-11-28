@@ -8,7 +8,7 @@ Leads are created in the Dynamics Lead entity using native fields (companyname, 
 
 | Suffix (prefix + suffix) | Type | Purpose |
 |---|---|---|
-| serviceappcity | Text | City |
+| `cr841_displayname` (special mapping) | Text | City |
 | serviceappcategory | Text | Category |
 | serviceappsourceurl | Text/URL | Source URL |
 | serviceappwhatsapppublic | Yes/No | Public WhatsApp |
@@ -50,4 +50,4 @@ Daily lead collection/report at 09:00 São Paulo; event sync at 09:30. Send camp
 
 ## Migration status
 
-The legacy PostgreSQL agent implementation has been removed from this project. The CRM implementation is committed and CI-validated. Live Dataverse authentication and a real CRM read/write test remain pending until the Entra application user, custom columns, and GitHub Actions secrets are configured.
+The legacy PostgreSQL agent implementation has been removed from this project. The CRM implementation is committed and CI-validated. GitHub Actions has confirmed Entra client-credentials authentication and read access to the Dataverse Lead table. A follow-up metadata check for all 12 custom columns and a controlled create/update test record are still pending. No campaign emails have been sent.
