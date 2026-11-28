@@ -43,8 +43,18 @@ def decision_page():
  try:data=decode_token(request.args.get("token",""))
  except ValueError as e:return page(str(e)),400
  action=data["action"]
- title="Approve and send this campaign?" if action=="approve" else "Reject this campaign proposal?"
- explanation=("Confirming approval will trigger the GitHub workflow to send the selected campaign emails." if action=="approve" else "Confirming rejection will mark these proposed contacts as rejected in Dynamics CRM. No campaign email will be sent.")
+ if action=="test_approve":
+  title="TEST ONLY — Approve button check?"
+  explanation="This is a dry-run test. Confirming will trigger only the smoke-test workflow. No CRM records will be changed and no prospect emails will be sent."
+ elif action=="test_disapprove":
+  title="TEST ONLY — Disapprove button check?"
+  explanation="This is a dry-run test. Confirming will trigger only the smoke-test workflow. No CRM records will be changed and no prospect emails will be sent."
+ elif action=="approve":
+  title="Approve and send this campaign?"
+  explanation="Confirming approval will trigger the GitHub workflow to send the selected campaign emails."
+ else:
+  title="Reject this campaign proposal?"
+  explanation="Confirming rejection will mark these proposed contacts as rejected in Dynamics CRM. No campaign email will be sent."
  token=request.args.get("token","")
  form=f'<form method="post" action="/decision"><input type="hidden" name="token" value="{token}"><button type="submit" style="background:{"#1677FF" if action=="approve" else "#FFFFFF"};color:{"#FFFFFF" if action=="approve" else "#1677FF"};border:2px solid #1677FF;border-radius:6px;padding:13px 22px;font-size:16px;font-weight:bold">{title}</button></form><p><a href="/">Cancel</a></p>'
  return page(explanation,form)
