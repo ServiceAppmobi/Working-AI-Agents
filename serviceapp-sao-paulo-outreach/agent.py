@@ -109,8 +109,11 @@ def collect():
     api=os.getenv("TAVILY_API_KEY")
     if not api: raise RuntimeError("TAVILY_API_KEY missing")
     added=0
+    with db() as cdb:
+        already=cdb.execute("SELECT count(*) AS n FROM outreach_contacts WHERE date(discovered_at AT TIME ZONE 'America/Sao_Paulo')=%s",(TODAY,)).fetchone()["n"]
+    remaining=max(0,MAX_DAILY_COLLECT-already)
     for q in SEARCH_QUERIES:
-        if added>=MAX_DAILY_COLLECT: break
+        if added>=remaining: break
         payload={"api_key":api,"query":q+" São Paulo SP","search_depth":"basic","max_results":10,"include_answer":False}
         try:
             resp=requests.post("https://api.tavily.com/search",json=payload,timeout=30)
@@ -118,7 +121,7 @@ def collect():
         except Exception as e:
             print("Search query failed:",str(e)[:200]); continue
         for item in results:
-            if added>=MAX_DAILY_COLLECT: break
+            if added>=remaining: break
             url=item.get("url","")
             if not url.startswith("https://") and not url.startswith("http://"): continue
             title=item.get("title","") or urlparse(url).netloc
@@ -142,7 +145,7 @@ def collect():
 def email_html(rows, campaign_date, approve_url):
     play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp")
     apple=os.getenv("APP_APPLE_URL","https://serviceapp.mobi")
-    logo=os.getenv("APP_LOGO_URL","https://serviceapp.mobi/logo.png")
+    logo=os.getenv("APP_LOGO_URL","")
     table=[]
     for i,r in enumerate(rows,1):
         wa=""
@@ -155,7 +158,7 @@ def email_html(rows, campaign_date, approve_url):
         <td style="padding:12px;border-bottom:1px solid #e5e7eb"><a href="{html.escape(r['source_url'])}">Fonte</a><br>{wa}</td></tr>""")
     return f"""<!doctype html><html><body style="margin:0;background:#f3f6fb;font-family:Arial,sans-serif;color:#14243a">
     <div style="max-width:760px;margin:24px auto;background:#fff;border-radius:16px;overflow:hidden">
-    <header style="background:#1559c9;color:white;padding:28px"><img src="{logo}" alt="ServiceApp" style="height:42px;max-width:180px">
+    <header style="background:#1559c9;color:white;padding:28px">{f'<img src="{logo}" alt="ServiceApp" style="height:42px;max-width:180px">' if logo else '<div style="font-size:26px;font-weight:bold;letter-spacing:1px">ServiceApp</div>'}
     <h1 style="font-size:24px">São Paulo — contatos para revisar</h1><p>{campaign_date} · {len(rows)} candidatos</p></header>
     <div style="padding:24px"><p>Revise os candidatos. Esta lista inclui contatos públicos de negócios e exige revisão legal/marketing antes de envio.</p>
     <table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr style="background:#eef4ff"><th style="padding:10px">#</th><th>Empresa</th><th>Email</th><th>Fonte / WhatsApp</th></tr></thead><tbody>{''.join(table)}</tbody></table>
@@ -177,13 +180,16 @@ def resend_send(to, subject, html_body, text_body=None):
 def propose():
     init()
     with db() as c:
+        existing=c.execute("SELECT id,status FROM outreach_campaigns WHERE campaign_date=%s",(TODAY,)).fetchone()
+        if existing and existing["status"] in ("sent","sending"):
+            print("Today's campaign is already sent or sending; proposal will not reset it."); return
         rows=c.execute("""SELECT id,company,category,email,phone,whatsapp_public,source_url FROM outreach_contacts
           WHERE status='new' AND suppressed=false AND email IS NOT NULL AND city='São Paulo'
           ORDER BY discovered_at LIMIT 10""").fetchall()
         if not rows:
             print("No eligible contacts for proposal."); return
         c.execute("INSERT INTO outreach_campaigns(campaign_date,status) VALUES(%s,'proposed') ON CONFLICT(campaign_date) DO UPDATE SET status='proposed' RETURNING id",(TODAY,))
-        campaign_id=c.fetchone()[0]
+        campaign_id=c.fetchone()["id"]
         c.execute("DELETE FROM outreach_campaign_contacts WHERE campaign_id=%s",(campaign_id,))
         for r in rows:
             c.execute("INSERT INTO outreach_campaign_contacts(campaign_id,contact_id,status) VALUES(%s,%s,'proposed')",(campaign_id,r["id"]))
