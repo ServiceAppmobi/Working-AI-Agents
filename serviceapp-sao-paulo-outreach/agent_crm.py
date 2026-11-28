@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ServiceApp outreach CRM-first agent."""
-import os,sys,re,html,datetime,time
+import os,sys,re,html,datetime,time,json,base64,hmac,hashlib
 from urllib.parse import urlparse,quote
 import requests
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
@@ -113,7 +113,15 @@ def resend(to,subj,body,text=None,idempotency_key=None):
  headers={"Authorization":"Bearer "+key}
  if idempotency_key:headers["Idempotency-Key"]=idempotency_key
  r=requests.post(RESEND+"/emails",headers=headers,json=d,timeout=30);r.raise_for_status();return r.json()
-def report(rows,approve):
+def approval_token(ids,action):
+ secret=os.getenv("APPROVAL_SIGNING_SECRET")
+ if not secret:raise RuntimeError("APPROVAL_SIGNING_SECRET missing")
+ payload={"ids":sorted(ids),"action":action,"exp":int(time.time())+72*3600}
+ raw=json.dumps(payload,separators=(",",":"),sort_keys=True).encode()
+ encoded=base64.urlsafe_b64encode(raw).decode().rstrip("=")
+ sig=hmac.new(secret.encode(),encoded.encode(),hashlib.sha256).hexdigest()
+ return encoded+"."+sig
+def report(rows,approve,disapprove):
  play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://serviceapp.mobi");tab=[]
  for i,r in enumerate(rows,1):
   wa=""
@@ -122,10 +130,10 @@ def report(rows,approve):
   src=r.get(fld("sourceurl")) or r.get("websiteurl") or ""
   tab.append(f'<tr><td>{i}</td><td>{html.escape(r.get("companyname") or "")}</td><td>{html.escape(r.get("emailaddress1") or "")}</td><td><a href="{html.escape(src)}">Source</a> {wa}</td></tr>')
  admin_email=html.escape(os.getenv("ADMIN_EMAIL",""),quote=True)
- disapprove=f"mailto:{admin_email}?subject={quote('ServiceApp SP campaign disapproved '+TODAY)}"
+ disapprove=disapprove
  approve_button=f'<a href="{html.escape(approve,quote=True)}" style="display:inline-block;background:#1677FF;color:#FFFFFF;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;border-radius:6px;margin:6px;">Approve</a>'
  disapprove_button=f'<a href="{disapprove}" style="display:inline-block;background:#FFFFFF;color:#1677FF;border:2px solid #1677FF;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:12px 26px;border-radius:6px;margin:6px;">Disapprove</a>'
- return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review the contacts and choose:</p><div style="margin:24px 0;">{approve_button}{disapprove_button}</div><p style="font-size:12px;color:#666;">Approve opens the campaign workflow for manual confirmation. Disapprove opens an email to the campaign owner. One-click automated approval/rejection will be wired in a separate implementation.</p>'
+ return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review the contacts and choose:</p><div style="margin:24px 0;">{approve_button}{disapprove_button}</div><p style="font-size:12px;color:#666;">Buttons open a secure confirmation page. The decision is only applied after the owner confirms.</p>'
 def propose():
  rows=[x for x in leads_today("new") if not x.get(fld("suppressed")) and role_email(x.get("emailaddress1"))][:MAX_SEND]
  if not rows:print("No eligible CRM contacts.");return
@@ -143,9 +151,13 @@ def propose():
    try:update(r["leadid"],{fld("status"):"new"})
    except Exception as rollback_error:print("Proposal status rollback failed:",str(rollback_error)[:120])
   raise
- url=f"https://github.com/{os.getenv('GITHUB_REPOSITORY','ServiceAppmobi/Working-AI-Agents')}/actions/workflows/serviceapp-sp-send.yml"
+ base=os.getenv("APPROVAL_BASE_URL","").rstrip("/")
+ if not base:raise RuntimeError("APPROVAL_BASE_URL missing")
+ ids=[r["leadid"] for r in rows]
+ approve=base+"/decision?token="+quote(approval_token(ids,"approve"))
+ disapprove=base+"/decision?token="+quote(approval_token(ids,"disapprove"))
  try:
-  resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp SP: {len(rows)} leads to review {TODAY}",report(rows,url),"No campaign email sent. Review then run manual workflow with SEND.",idempotency_key=idem)
+  resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp SP: {len(rows)} leads to review {TODAY}",report(rows,approve,disapprove),"No campaign email sent. Review then run manual workflow with SEND.",idempotency_key=idem)
  except Exception:
   # Return contacts to the review queue; a retry uses the same Resend idempotency key.
   for r in rows:
@@ -153,10 +165,27 @@ def propose():
    except Exception as rollback_error:print("Proposal status rollback failed:",str(rollback_error)[:120])
   raise
  print("Approval report sent; no prospect campaign emails sent.")
-def send_campaign():
- rows=[r for r in leads_today("proposed") if not r.get(fld("suppressed")) and role_email(r.get("emailaddress1"))]
+def approve_campaign(ids):
+ candidates=leads_today("proposed")
+ approved=[]
+ for r in candidates:
+  if r["leadid"] in ids and not r.get(fld("suppressed")) and role_email(r.get("emailaddress1")):
+   update(r["leadid"],{fld("status"):"approved"})
+   approved.append(r["leadid"])
+ print(f"Campaign approved in CRM: {len(approved)}")
+ return approved
+def reject_campaign(ids):
+ candidates=leads_today("proposed")
+ rejected=0
+ for r in candidates:
+  if r["leadid"] in ids:
+   update(r["leadid"],{fld("status"):"rejected"})
+   rejected+=1
+ print(f"Campaign rejected in CRM: {rejected}")
+def send_campaign(ids=None):
+ rows=[r for r in leads_today("approved") if (not ids or r["leadid"] in ids) and not r.get(fld("suppressed")) and role_email(r.get("emailaddress1"))]
  senttoday=len(leads_today("sent"));rows=rows[:max(0,MAX_SEND-senttoday)]
- if not rows:raise RuntimeError("No proposed leads or daily cap reached.")
+ if not rows:raise RuntimeError("No approved leads or daily cap reached.")
  play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://serviceapp.mobi");count=0
  for r in rows:
   update(r["leadid"],{fld("status"):"sending"})
@@ -206,4 +235,9 @@ def sync():
  print(f"Resend email statuses synced into CRM: {n} (pages: {pages})")
 if __name__=="__main__":
  cmd=sys.argv[1] if len(sys.argv)>1 else ""
- {"test":test_crm,"collect":collect,"propose":propose,"send":send_campaign,"sync":sync}.get(cmd,lambda:print("Usage test|collect|propose|send|sync"))()
+ if cmd=="send":send_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else None)
+ elif cmd=="approve-send":
+  ids=sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else []
+  send_campaign(approve_campaign(ids))
+ elif cmd=="reject":reject_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else [])
+ else:{"test":test_crm,"collect":collect,"propose":propose,"sync":sync}.get(cmd,lambda:print("Usage test|collect|propose|send [ids]|approve-send ids|reject ids|sync"))()
