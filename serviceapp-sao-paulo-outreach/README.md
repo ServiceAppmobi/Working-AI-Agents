@@ -1,8 +1,9 @@
 # ServiceApp São Paulo Outreach Agent
 
-Daily lead discovery/review outreach for ServiceApp in São Paulo. Dynamics 365 Dataverse is the system of record. The updated GitHub workflows no longer use Render Postgres.
+Daily lead discovery/review outreach for ServiceApp in São Paulo. Dynamics 365 Dataverse is the sole system of record. The outreach workflows do not use Render Postgres.
 
 ## CRM storage
+
 Leads are created in the Dynamics Lead entity using native fields (companyname, emailaddress1, telephone1, websiteurl, subject, description) plus custom columns below. Create these columns in the Lead table first; prefix defaults to `new_`, customize GitHub secret `CRM_FIELD_PREFIX` to your tenant's publisher prefix.
 
 | Suffix (prefix + suffix) | Type | Purpose |
@@ -21,6 +22,7 @@ Leads are created in the Dynamics Lead entity using native fields (companyname, 
 | serviceappresendid | Text | Resend message ID |
 
 ## GitHub Actions secrets
+
 Required:
 - DATAVERSE_URL — organization/environment URL (e.g. https://org.crm.dynamics.com)
 - DATAVERSE_TENANT_ID — Entra tenant ID
@@ -33,6 +35,7 @@ Required:
 Entra app must be configured for client-credentials access, created as a Dataverse application user, and assigned a security role permitting Lead create/read/update. Custom columns must exist before running; the agent does not create schema columns automatically.
 
 ## Guardrails
+
 - Maximum 20 prospects discovered/day; outbound max 10/day.
 - Role-based business emails only; excludes personal mailbox providers and requires email domain to match source website.
 - WhatsApp click-to-chat only; no automatic sending.
@@ -41,5 +44,9 @@ Entra app must be configured for client-credentials access, created as a Dataver
 - Review LGPD/legal basis and marketing compliance before sending; not legal advice. Respect site restrictions.
 
 ## Schedule
+
 Daily lead collection/report at 09:00 São Paulo; event sync at 09:30. Send campaign manually after review.
-The old agent.py is retained as legacy and is no longer called by workflows.
+
+## Migration status
+
+The legacy PostgreSQL agent implementation has been removed from this project. The CRM implementation is committed and CI-validated. Live Dataverse authentication and a real CRM read/write test remain pending until the Entra application user, custom columns, and GitHub Actions secrets are configured.
