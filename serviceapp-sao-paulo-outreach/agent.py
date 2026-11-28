@@ -5,6 +5,7 @@ import os, sys, re, json, html, hashlib, datetime, time
 from urllib.parse import urlparse, quote
 import requests
 import psycopg
+from psycopg.rows import dict_row
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 TODAY = datetime.datetime.now(TZ).date().isoformat()
@@ -27,7 +28,7 @@ def db():
     url=os.getenv("DATABASE_URL","").strip()
     if not url: raise RuntimeError("DATABASE_URL missing (Render Postgres external connection string)")
     # normalize Render's postgres:// URL for psycopg v3; SSL required on hosted DB.
-    return psycopg.connect(url, sslmode=os.getenv("PGSSLMODE","require"))
+    return psycopg.connect(url, sslmode=os.getenv("PGSSLMODE","require"), row_factory=dict_row)
 
 def init():
     with db() as c:
@@ -85,6 +86,9 @@ def fetch_page(url):
 def extract_candidates(text, url, title, snippet):
     emails={normalize_email(e) for e in EMAIL_RE.findall(text+" "+snippet)}
     emails={e for e in emails if business_email(e)}
+    # Require source website domain to match email domain; avoid directory/search-result email leakage.
+    site_domain=(urlparse(url).hostname or "").lower().removeprefix("www.")
+    emails={e for e in emails if e.split("@",1)[1].lower()==site_domain}
     phones={business_phone(p) for p in PHONE_RE.findall(text+" "+snippet)}
     phones={p for p in phones if p}
     # Conservative classification: source must identify a business/service provider, not a consumer asking for help.
@@ -125,10 +129,10 @@ def collect():
                     with db() as c:
                         c.execute("""INSERT INTO outreach_contacts(company,category,email,phone,whatsapp_public,source_url,source_title,classification,confidence,status)
                           VALUES(%s,%s,%s,%s,%s,%s,%s,'business_provider',%s,'new')
-                          ON CONFLICT(email) DO NOTHING""",
-                          (candidate["company"],candidate["category"],candidate["email"],candidate["phone"],candidate["whatsapp"],candidate["source_url"],candidate["source_title"],candidate["confidence"]))
-                        if c.execute("SELECT 1").fetchone(): pass
-                    added+=1
+                          ON CONFLICT(email) DO NOTHING RETURNING id""",
+                          (candidate["company"],candidate["category"],candidate["email"],candidate["phone"],candidate["whatsapp"],candidate["source_url"],candidate["source_title"],candidate["confidence"])).fetchone()
+                    if inserted:
+                        added+=1
                 except Exception as e:
                     # Unique constraint prevents duplicates; ignore candidate-level failures.
                     print("Candidate skipped:",str(e)[:100])
@@ -197,13 +201,14 @@ def send_campaign():
         campaign=c.execute("SELECT id,status FROM outreach_campaigns WHERE campaign_date=%s",(TODAY,)).fetchone()
         if not campaign: raise RuntimeError("No proposal for today. Run collect/propose first.")
         campaign_id,status=campaign
-        if status=="sent": raise RuntimeError("Campaign already sent; refusing repeat send.")
+        if status in ("sent","sending"): raise RuntimeError("Campaign already sent or currently sending; refusing repeat send.")
+        c.execute("UPDATE outreach_campaigns SET status='sending' WHERE id=%s",(campaign_id,))
         rows=c.execute("""SELECT x.contact_id, a.company,a.category,a.email,a.source_url
           FROM outreach_campaign_contacts x JOIN outreach_contacts a ON a.id=x.contact_id
           WHERE x.campaign_id=%s AND x.status='proposed' AND a.suppressed=false AND a.status='new'
           ORDER BY x.contact_id LIMIT 10""",(campaign_id,)).fetchall()
         # Day cap is enforced using DB counts; campaign sends only once.
-        count=c.execute("SELECT count(*) FROM outreach_contacts WHERE last_sent_at::date=%s",(TODAY,)).fetchone()[0]
+        count=c.execute("SELECT count(*) FROM outreach_contacts WHERE date(last_sent_at AT TIME ZONE 'America/Sao_Paulo')=%s",(TODAY,)).fetchone()["count"]
         if count>=MAX_DAILY_SEND: raise RuntimeError("Daily email cap reached.")
         rows=rows[:MAX_DAILY_SEND-count]
         if not rows: raise RuntimeError("No unsuppressed proposed contacts.")
@@ -223,8 +228,8 @@ def send_campaign():
                 c.execute("UPDATE outreach_contacts SET status='sent',last_sent_at=now(),resend_id=%s,delivery_status='sent' WHERE id=%s",(result.get("id"),r["contact_id"]))
                 c.execute("UPDATE outreach_campaign_contacts SET status='sent' WHERE campaign_id=%s AND contact_id=%s",(campaign_id,r["contact_id"]))
             sent+=1; time.sleep(2)
-        except Exception as e:
-            print("Send error:",str(e)[:150])
+        except Exception:
+            print("Send error: provider rejected or failed; recipient details withheld.")
             with db() as c: c.execute("UPDATE outreach_campaign_contacts SET status='failed' WHERE campaign_id=%s AND contact_id=%s",(campaign_id,r["contact_id"]))
     with db() as c:
         c.execute("UPDATE outreach_campaigns SET status='sent',approved_at=now(),sent_count=%s WHERE id=%s",(sent,campaign_id))
@@ -246,7 +251,8 @@ def sync_events():
         events=data.get("data",[])
         for ev in events:
             et=ev.get("type","")
-            email=(ev.get("to") or [None])[0]
+            recipient=ev.get("data",{}).get("to") or ev.get("to") or []
+            email=(recipient[0] if isinstance(recipient,list) and recipient else recipient if isinstance(recipient,str) else None)
             eid=ev.get("id")
             created=ev.get("created_at")
             if not email: continue
