@@ -105,12 +105,14 @@ def collect():
     except Exception as e:print("Lead skip:",str(e)[:150])
     if n>=limit:break
  print(f"CRM leads collected: {n} (daily cap {MAX_DAILY})")
-def resend(to,subj,body,text=None):
+def resend(to,subj,body,text=None,idempotency_key=None):
  key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
  d={"from":sender,"to":[to],"subject":subj,"html":body}
  if text:d["text"]=text
- r=requests.post(RESEND+"/emails",headers={"Authorization":"Bearer "+key},json=d,timeout=30);r.raise_for_status();return r.json()
+ headers={"Authorization":"Bearer "+key}
+ if idempotency_key:headers["Idempotency-Key"]=idempotency_key
+ r=requests.post(RESEND+"/emails",headers=headers,json=d,timeout=30);r.raise_for_status();return r.json()
 def report(rows,approve):
  play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://serviceapp.mobi");tab=[]
  for i,r in enumerate(rows,1):
@@ -123,10 +125,30 @@ def report(rows,approve):
 def propose():
  rows=[x for x in leads_today("new") if not x.get(fld("suppressed")) and role_email(x.get("emailaddress1"))][:MAX_SEND]
  if not rows:print("No eligible CRM contacts.");return
- for r in rows:update(r["leadid"],{fld("status"):"proposed"})
+ # Stable key prevents duplicate approval emails if the request times out and is retried.
+ import hashlib
+ ids=",".join(sorted(r["leadid"] for r in rows))
+ idem="serviceapp-proposal-"+TODAY+"-"+hashlib.sha256(ids.encode()).hexdigest()[:32]
+ changed=[]
+ try:
+  for r in rows:
+   update(r["leadid"],{fld("status"):"proposed"})
+   changed.append(r)
+ except Exception:
+  for r in changed:
+   try:update(r["leadid"],{fld("status"):"new"})
+   except Exception as rollback_error:print("Proposal status rollback failed:",str(rollback_error)[:120])
+  raise
  url=f"https://github.com/{os.getenv('GITHUB_REPOSITORY','ServiceAppmobi/Working-AI-Agents')}/actions/workflows/serviceapp-sp-send.yml"
- resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp SP: {len(rows)} leads to review {TODAY}",report(rows,url),"No campaign email sent. Review then run manual workflow with SEND.")
- print("Approval report sent.")
+ try:
+  resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp SP: {len(rows)} leads to review {TODAY}",report(rows,url),"No campaign email sent. Review then run manual workflow with SEND.",idempotency_key=idem)
+ except Exception:
+  # Return contacts to the review queue; a retry uses the same Resend idempotency key.
+  for r in rows:
+   try:update(r["leadid"],{fld("status"):"new"})
+   except Exception as rollback_error:print("Proposal status rollback failed:",str(rollback_error)[:120])
+  raise
+ print("Approval report sent; no prospect campaign emails sent.")
 def send_campaign():
  rows=[r for r in leads_today("proposed") if not r.get(fld("suppressed")) and role_email(r.get("emailaddress1"))]
  senttoday=len(leads_today("sent"));rows=rows[:max(0,MAX_SEND-senttoday)]
@@ -142,24 +164,42 @@ def send_campaign():
  resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp send report {count}/{len(rows)}",f"<p>Sent {count} / {len(rows)} CRM leads.</p>")
  print(f"Campaign completed: {count}/{len(rows)}")
 def sync():
+ # Resend's GET /emails endpoint exposes each sent email's latest delivery event.
+ # /events is not the delivery-event feed; delivery webhooks require a public receiver.
  key=os.getenv("RESEND_API_KEY")
  if not key:raise RuntimeError("RESEND_API_KEY missing")
- url=RESEND+"/events";params={"limit":100};n=0
- while url:
-  r=requests.get(url,headers={"Authorization":"Bearer "+key},params=params,timeout=30);r.raise_for_status();data=r.json()
-  for ev in data.get("data",[]):
-   et=ev.get("type","");to=ev.get("data",{}).get("to") or ev.get("to") or [];email=to[0] if isinstance(to,list) and to else to if isinstance(to,str) else None
-   if not email:continue
+ headers={"Authorization":"Bearer "+key,"Accept":"application/json"}
+ cursor=None;n=0;pages=0
+ while True:
+  params={"limit":100}
+  if cursor:params["after"]=cursor
+  r=requests.get(RESEND+"/emails",headers=headers,params=params,timeout=30);r.raise_for_status()
+  data=r.json();items=data.get("data",[])
+  if not items:break
+  for item in items:
+   resend_id=item.get("id");event=(item.get("last_event") or "").lower()
+   if not resend_id or not event:continue
    try:
-    leads=get_email(email)
-    if leads:
-     lid=leads[0]["leadid"]
-     if et in ("email.bounced","email.complained"):update(lid,{fld("suppressed"):True,fld("status"):"suppressed",fld("suppressionreason"):et,fld("deliverystatus"):et})
-     elif et=="email.delivered":update(lid,{fld("deliverystatus"):"delivered"})
+    safe_id=resend_id.replace("'","''")
+    leads=api("GET","/leads",params={"$filter":f"{fld('resendid')} eq '{safe_id}'","$select":"leadid,"+fld("status")+","+fld("suppressed"),"$top":"1"}).get("value",[])
+    if not leads:continue
+    lid=leads[0]["leadid"]
+    if event in ("bounced","complained","suppressed"):
+     update(lid,{fld("suppressed"):True,fld("status"):"suppressed",fld("suppressionreason"):"email."+event,fld("deliverystatus"):event})
+    elif event=="delivered":
+     update(lid,{fld("deliverystatus"):"delivered"})
+    elif event in ("failed","delivery_delayed","sent"):
+     update(lid,{fld("deliverystatus"):event})
+    else:
+     continue
     n+=1
-   except Exception as e:print("Event sync skip:",str(e)[:120])
-  url=data.get("next");params=None
- print("Events synced into CRM:",n)
+   except Exception as e:print("Email sync skip:",str(e)[:120])
+  pages+=1
+  if not data.get("has_more"):break
+  next_cursor=items[-1].get("id")
+  if not next_cursor or next_cursor==cursor:raise RuntimeError("Resend email pagination cursor did not advance")
+  cursor=next_cursor
+ print(f"Resend email statuses synced into CRM: {n} (pages: {pages})")
 if __name__=="__main__":
  cmd=sys.argv[1] if len(sys.argv)>1 else ""
  {"test":test_crm,"collect":collect,"propose":propose,"send":send_campaign,"sync":sync}.get(cmd,lambda:print("Usage test|collect|propose|send|sync"))()
