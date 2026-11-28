@@ -33,6 +33,13 @@ def test_crm():
  if r.status_code!=200:raise RuntimeError(f"Dataverse HTTP {r.status_code}: {r.text[:500]}")
  print("Dataverse connection: OK")
  print("Lead table read permission: OK")
+ meta=requests.get(base()+"/EntityDefinitions(LogicalName='lead')/Attributes",headers=h,params={"$select":"LogicalName","$top":"5000"},timeout=30)
+ if meta.status_code!=200:raise RuntimeError(f"Lead metadata HTTP {meta.status_code}: {meta.text[:500]}")
+ actual={a.get("LogicalName") for a in meta.json().get("value",[])}
+ expected={fld(x) for x in ["city","category","sourceurl","whatsapppublic","status","discoveredat","confidence","suppressed","suppressionreason","deliverystatus","lastsentat","resendid"]}
+ missing=sorted(expected-actual)
+ if missing:raise RuntimeError("Missing Lead columns: "+", ".join(missing))
+ print("All 12 ServiceApp Lead columns: OK")
  print("No records created or emails sent.")
 def get_email(e):
  e=e.replace("'","''");return api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid,emailaddress1","$top":"1"}).get("value",[])
