@@ -143,8 +143,8 @@ def collect():
     print(f"Collected candidates: {added} (daily cap {MAX_DAILY_COLLECT})")
 
 def email_html(rows, campaign_date, approve_url):
-    play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp")
-    apple=os.getenv("APP_APPLE_URL","https://serviceapp.mobi")
+    play=os.getenv("APP_PLAY_URL") or "https://play.google.com/store/apps/details?id=pl.serviceapp"
+    apple=os.getenv("APP_APPLE_URL") or "https://serviceapp.mobi"
     logo=os.getenv("APP_LOGO_URL","")
     table=[]
     for i,r in enumerate(rows,1):
@@ -164,7 +164,7 @@ def email_html(rows, campaign_date, approve_url):
     <table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr style="background:#eef4ff"><th style="padding:10px">#</th><th>Empresa</th><th>Email</th><th>Fonte / WhatsApp</th></tr></thead><tbody>{''.join(table)}</tbody></table>
     <div style="margin:28px 0;padding:20px;background:#eef4ff;border-radius:12px"><h2>Prévia da mensagem</h2>
     <p>Olá, tudo bem? Encontramos sua empresa em São Paulo e gostaríamos de apresentar o ServiceApp, uma plataforma que conecta prestadores de serviços a clientes. Prestadores recebem solicitações exclusivas, sem mensalidade e sem comissão. Se for do seu interesse, veja os links:</p>
-    <p><a style="display:inline-block;background:#1559c9;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none" href="{play}">Google Play</a> &nbsp; <a style="display:inline-block;background:#1559c9;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none" href="{apple}">App Store</a></p>
+    <p><a style="display:inline-block;background:#1559c9;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none" href="{play}">Google Play</a> &nbsp; <a style="display:inline-block;background:#1559c9;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none" href="{apple}">{'App Store' if os.getenv('APP_APPLE_URL') else 'App Store — link informativo provisório'}</a></p>
     <small>Include a clear opt-out in the actual email; use an unsubscribe mailbox and honor requests.</small></div>
     <a href="{approve_url}" style="display:inline-block;background:#1559c9;color:white;text-decoration:none;font-weight:bold;padding:16px 22px;border-radius:8px">APPROVE &amp; SEND — open GitHub Actions</a>
     <p style="font-size:12px;color:#667085">The link opens the workflow page. In GitHub, review the run and press Run workflow to confirm. The email link itself does not send anything.</p></div></div></body></html>"""
@@ -206,7 +206,7 @@ def send_campaign():
     with db() as c:
         campaign=c.execute("SELECT id,status FROM outreach_campaigns WHERE campaign_date=%s",(TODAY,)).fetchone()
         if not campaign: raise RuntimeError("No proposal for today. Run collect/propose first.")
-        campaign_id,status=campaign
+        campaign_id=campaign["id"]; status=campaign["status"]
         if status in ("sent","sending"): raise RuntimeError("Campaign already sent or currently sending; refusing repeat send.")
         c.execute("UPDATE outreach_campaigns SET status='sending' WHERE id=%s",(campaign_id,))
         rows=c.execute("""SELECT x.contact_id, a.company,a.category,a.email,a.source_url
