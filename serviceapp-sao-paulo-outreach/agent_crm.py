@@ -15,8 +15,9 @@ def base():
  return u+"/api/data/v9.2"
 def fld(name):
  prefix=os.getenv("CRM_FIELD_PREFIX","cr841_")
- if name=="city":return os.getenv("CRM_FIELD_CITY",prefix+"displayname")
- return prefix+"serviceapp"+name
+ publisher=os.getenv("CRM_PUBLISHER_PREFIX","new_")
+ logical=os.getenv("CRM_FIELD_CITY",prefix+"displayname") if name=="city" else prefix+"serviceapp"+name
+ return logical if logical.startswith(publisher) else publisher+logical
 def token():
  tenant=os.getenv("DATAVERSE_TENANT_ID");client=os.getenv("DATAVERSE_CLIENT_ID");secret=os.getenv("DATAVERSE_CLIENT_SECRET");org=os.getenv("DATAVERSE_URL","").rstrip("/")
  if not all([tenant,client,secret,org]):raise RuntimeError("Missing DATAVERSE_URL/TENANT_ID/CLIENT_ID/CLIENT_SECRET")
@@ -43,12 +44,12 @@ def test_crm():
    logical=next((v for k,v in a.items() if k.lower()=="logicalname"),None)
    if logical:
     actual.add(logical.lower())
-    if str(logical).lower().startswith("cr841_"):custom.append(str(logical))
+    if str(logical).lower().startswith("new_cr841_"):custom.append(str(logical))
   meta_url=page.get("@odata.nextLink")
  expected={fld(x).lower() for x in ["city","category","sourceurl","whatsapppublic","status","discoveredat","confidence","suppressed","suppressionreason","deliverystatus","lastsentat","resendid"]}
  missing=sorted(expected-actual)
  print(f"Lead metadata attributes read: {len(actual)}")
- print("Custom columns detected (cr*): "+(", ".join(sorted(x for x in actual if x.startswith("cr"))) or "none"))
+ print("ServiceApp custom columns detected: "+(", ".join(sorted(x for x in actual if x.startswith("new_cr841_"))) or "none"))
  print("Sample logical names: "+", ".join(sorted(actual)[:35]))
  if missing:raise RuntimeError("Expected columns not matched: "+", ".join(missing))
  print("All 12 ServiceApp Lead columns: OK")
