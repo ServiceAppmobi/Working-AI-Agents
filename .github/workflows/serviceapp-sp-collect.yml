@@ -41,4 +41,6 @@ jobs:
           APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
           APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          APPROVAL_BASE_URL: ${{ secrets.APPROVAL_BASE_URL }}
+          APPROVAL_SIGNING_SECRET: ${{ secrets.APPROVAL_SIGNING_SECRET }}
         run: python serviceapp-sao-paulo-outreach/agent_crm.py propose
