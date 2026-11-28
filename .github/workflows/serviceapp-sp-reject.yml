@@ -1,0 +1,32 @@
+name: ServiceApp SP — reject approved proposal
+on:
+  workflow_dispatch:
+    inputs:
+      campaign_ids:
+        description: Comma-separated lead IDs to reject
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: serviceapp-sp-reject
+  cancel-in-progress: false
+jobs:
+  reject:
+    if: inputs.campaign_ids != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
+      - name: Mark selected proposal rejected in CRM
+        env:
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+          CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py reject "${{ inputs.campaign_ids }}"
