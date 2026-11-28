@@ -1,0 +1,29 @@
+name: ServiceApp SP — send admin-only email preview
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_test:
+        description: Type TEST to send the preview only to ADMIN_EMAIL
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: inputs.confirm_test == 'TEST'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
+      - name: Send HTML preview to admin only
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ADMIN_EMAIL: office@serviceapp.mobi
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          APP_PLAY_URL: https://play.google.com/store/apps/details?id=pl.serviceapp
+          APP_APPLE_URL: https://apps.apple.com/ie/app/pl-serviceapp/id1253478797
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py test-email
