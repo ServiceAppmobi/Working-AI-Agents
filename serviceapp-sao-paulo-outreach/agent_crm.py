@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""ServiceApp outreach CRM-first agent."""
+import os,sys,re,html,datetime,time
+from urllib.parse import urlparse,quote
+import requests
+TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
+MAX_DAILY=20;MAX_SEND=10;RESEND="https://api.resend.com"
+QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp"]
+ROLE={"contato","contact","comercial","atendimento","vendas","info","orcamento","orçamento","servicos","service","administrativo","office","hello","suporte"}
+PERSONAL={"gmail.com","hotmail.com","outlook.com","yahoo.com","icloud.com","live.com","aol.com","proton.me","protonmail.com"}
+EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
+def base():
+ u=os.getenv("DATAVERSE_URL","").strip().rstrip("/")
+ if not u:raise RuntimeError("DATAVERSE_URL missing")
+ return u+"/api/data/v9.2"
+def fld(name):return os.getenv("CRM_FIELD_PREFIX","new_")+"serviceapp"+name
+def token():
+ tenant=os.getenv("DATAVERSE_TENANT_ID");client=os.getenv("DATAVERSE_CLIENT_ID");secret=os.getenv("DATAVERSE_CLIENT_SECRET");org=os.getenv("DATAVERSE_URL","").rstrip("/")
+ if not all([tenant,client,secret,org]):raise RuntimeError("Missing DATAVERSE_URL/TENANT_ID/CLIENT_ID/CLIENT_SECRET")
+ r=requests.post(f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",data={"client_id":client,"client_secret":secret,"grant_type":"client_credentials","scope":org+"/.default"},timeout=30);r.raise_for_status();return r.json()["access_token"]
+def api(method,path,payload=None,params=None):
+ h={"Authorization":"Bearer "+token(),"Accept":"application/json","OData-Version":"4.0","OData-MaxVersion":"4.0","Content-Type":"application/json"}
+ r=requests.request(method,base()+path,headers=h,json=payload,params=params,timeout=45)
+ if r.status_code not in (200,201,204):raise RuntimeError(f"Dataverse HTTP {r.status_code}: {r.text[:500]}")
+ return r.json() if r.text else {}
+def get_email(e):
+ e=e.replace("'","''");return api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid,emailaddress1","$top":"1"}).get("value",[])
+def leads_today(status=None):
+ filt=f"{fld('discoveredat')} eq '{TODAY}'"
+ if status:filt+=f" and {fld('status')} eq '{status}'"
+ sel="leadid,companyname,emailaddress1,telephone1,websiteurl,"+",".join(fld(x) for x in ["city","category","sourceurl","whatsapppublic","status","suppressed","confidence","resendid","lastsentat","deliverystatus"])
+ return api("GET","/leads",params={"$filter":filt,"$select":sel,"$top":"100"}).get("value",[])
+def update(id,p):api("PATCH",f"/leads({id})",p)
+def role_email(e):
+ if not e or "@" not in e:return False
+ local,domain=e.lower().split("@",1)
+ return domain not in PERSONAL and any(x in re.sub("[^a-z]","",local) for x in ROLE)
+def normphone(p):
+ d=re.sub("\\D","",p or "")
+ if d.startswith("55"):d=d[2:]
+ return d if 10<=len(d)<=11 else None
+def getpage(url):
+ try:
+  r=requests.get(url,timeout=12,headers={"User-Agent":"ServiceApp Outreach Research/1.0"});return r.text if r.status_code==200 and len(r.text)<1000000 else ""
+ except:return ""
+def parse(txt,url,title,snip):
+ host=(urlparse(url).hostname or "").lower().removeprefix("www.");emails={e.lower().rstrip(".,;:") for e in EMAIL.findall(txt+" "+snip)}
+ emails={e for e in emails if role_email(e) and e.split("@")[-1]==host};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
+ words=("empresa","serviços","servicos","prestador","profissional","eletric","hidrául","hidraul","limpeza","reforma","manutenção","manutencao","constru");joined=(title+" "+snip+" "+txt[:3500]).lower()
+ if not any(w in joined for w in words):return []
+ whats=("whatsapp" in joined or "wa.me" in joined or "whats" in joined)
+ return [{"email":e,"phone":next(iter(phones),None),"whatsapp":whats,"company":title[:150] or host,"category":"serviços gerais","source":url,"confidence":0.65} for e in emails]
+def add(c):
+ p={"companyname":c["company"],"emailaddress1":c["email"],"telephone1":c["phone"],"websiteurl":c["source"][:200],"subject":"ServiceApp São Paulo prospect","description":"Public business source; review before outreach."}
+ p.update({fld("city"):"São Paulo",fld("category"):c["category"],fld("sourceurl"):c["source"],fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
+ api("POST","/leads",p)
+def collect():
+ key=os.getenv("TAVILY_API_KEY")
+ if not key:raise RuntimeError("TAVILY_API_KEY missing")
+ limit=max(0,MAX_DAILY-len(leads_today()));n=0
+ for q in QUERIES:
+  if n>=limit:break
+  try:r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" São Paulo SP","search_depth":"basic","max_results":10},timeout=30);r.raise_for_status();items=r.json().get("results",[])
+  except Exception as e:print("Search failure:",str(e)[:150]);continue
+  for it in items:
+   if n>=limit:break
+   url=it.get("url","")
+   if not url.startswith(("https://","http://")):continue
+   title=it.get("title","") or urlparse(url).netloc;snip=it.get("content","")
+   for c in parse(getpage(url),url,title,snip):
+    try:
+     if get_email(c["email"]):continue
+     add(c);n+=1
+    except Exception as e:print("Lead skip:",str(e)[:150])
+    if n>=limit:break
+ print(f"CRM leads collected: {n} (daily cap {MAX_DAILY})")
+def resend(to,subj,body,text=None):
+ key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
+ if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
+ d={"from":sender,"to":[to],"subject":subj,"html":body}
+ if text:d["text"]=text
+ r=requests.post(RESEND+"/emails",headers={"Authorization":"Bearer "+key},json=d,timeout=30);r.raise_for_status();return r.json()
+def report(rows,approve):
+ play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://serviceapp.mobi");tab=[]
+ for i,r in enumerate(rows,1):
+  wa=""
+  if r.get("telephone1") and r.get(fld("whatsapppublic")):
+   digits=re.sub("\\D","",r["telephone1"]);msg=f"Olá, o ServiceApp conecta prestadores a clientes, sem mensalidade/comissão. App: {play}";wa=f'<a href="https://wa.me/55{digits}?text={quote(msg)}">WhatsApp draft</a>'
+  src=r.get(fld("sourceurl")) or r.get("websiteurl") or ""
+  tab.append(f'<tr><td>{i}</td><td>{html.escape(r.get("companyname") or "")}</td><td>{html.escape(r.get("emailaddress1") or "")}</td><td><a href="{html.escape(src)}">Source</a> {wa}</td></tr>')
+ return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review and manually confirm in Actions:</p><a href="{approve}">Approval workflow</a>'
+def propose():
+ rows=[x for x in leads_today("new") if not x.get(fld("suppressed")) and role_email(x.get("emailaddress1"))][:MAX_SEND]
+ if not rows:print("No eligible CRM contacts.");return
+ for r in rows:update(r["leadid"],{fld("status"):"proposed"})
+ url=f"https://github.com/{os.getenv('GITHUB_REPOSITORY','ServiceAppmobi/Working-AI-Agents')}/actions/workflows/serviceapp-sp-send.yml"
+ resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp SP: {len(rows)} leads to review {TODAY}",report(rows,url),"No campaign email sent. Review then run manual workflow with SEND.")
+ print("Approval report sent.")
+def send_campaign():
+ rows=[r for r in leads_today("proposed") if not r.get(fld("suppressed")) and role_email(r.get("emailaddress1"))]
+ senttoday=len(leads_today("sent"));rows=rows[:max(0,MAX_SEND-senttoday)]
+ if not rows:raise RuntimeError("No proposed leads or daily cap reached.")
+ play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://serviceapp.mobi");count=0
+ for r in rows:
+  update(r["leadid"],{fld("status"):"sending"})
+  body=f'<h2>Conheça ServiceApp</h2><p>Olá! Encontramos sua empresa em fonte pública. O ServiceApp conecta prestadores e clientes, sem mensalidade nem comissão.</p><p><a href="{play}">Google Play</a> | <a href="{apple}">App link</a></p><p>Para não receber mensagens futuras, responda remover.</p><p>ServiceApp</p>'
+  try:
+   res=resend(r["emailaddress1"],"ServiceApp — serviços sem mensalidade",body)
+   update(r["leadid"],{fld("status"):"sent",fld("lastsentat"):datetime.datetime.now(datetime.timezone.utc).isoformat(),fld("resendid"):res.get("id"),fld("deliverystatus"):"sent"});count+=1;time.sleep(2)
+  except Exception as e:update(r["leadid"],{fld("status"):"failed",fld("deliverystatus"):"failed"});print("Send failed:",str(e)[:120])
+ resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp send report {count}/{len(rows)}",f"<p>Sent {count} / {len(rows)} CRM leads.</p>")
+ print(f"Campaign completed: {count}/{len(rows)}")
+def sync():
+ key=os.getenv("RESEND_API_KEY")
+ if not key:raise RuntimeError("RESEND_API_KEY missing")
+ url=RESEND+"/events";params={"limit":100};n=0
+ while url:
+  r=requests.get(url,headers={"Authorization":"Bearer "+key},params=params,timeout=30);r.raise_for_status();data=r.json()
+  for ev in data.get("data",[]):
+   et=ev.get("type","");to=ev.get("data",{}).get("to") or ev.get("to") or [];email=to[0] if isinstance(to,list) and to else to if isinstance(to,str) else None
+   if not email:continue
+   try:
+    leads=get_email(email)
+    if leads:
+     lid=leads[0]["leadid"]
+     if et in ("email.bounced","email.complained"):update(lid,{fld("suppressed"):True,fld("status"):"suppressed",fld("suppressionreason"):et,fld("deliverystatus"):et})
+     elif et=="email.delivered":update(lid,{fld("deliverystatus"):"delivered"})
+    n+=1
+   except Exception as e:print("Event sync skip:",str(e)[:120])
+  url=data.get("next");params=None
+ print("Events synced into CRM:",n)
+if __name__=="__main__":
+ cmd=sys.argv[1] if len(sys.argv)>1 else ""
+ {"collect":collect,"propose":propose,"send":send_campaign,"sync":sync}.get(cmd,lambda:print("Usage collect|propose|send|sync"))()
