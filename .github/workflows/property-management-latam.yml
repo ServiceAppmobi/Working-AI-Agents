@@ -1,0 +1,33 @@
+name: ServiceApp LATAM — daily property management leads
+on:
+  schedule:
+    - cron: "0 13 * * *" # 10:00 São Paulo (UTC-3)
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: serviceapp-property-management-latam
+  cancel-in-progress: false
+jobs:
+  collect-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install requests
+      - name: Discover LATAM property managers and send owner report
+        env:
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+          CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+        run: python property-management-latam/agent.py collect-report
