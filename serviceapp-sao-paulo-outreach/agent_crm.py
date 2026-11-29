@@ -5,7 +5,7 @@ from urllib.parse import urlparse,quote
 import requests
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
 MAX_DAILY=20;MAX_SEND=10;RESEND="https://api.resend.com"
-QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp"]
+QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
 ROLE={"contato","contact","comercial","atendimento","vendas","info","orcamento","orçamento","servicos","service","administrativo","office","hello","suporte"}
 PERSONAL={"gmail.com","hotmail.com","outlook.com","yahoo.com","icloud.com","live.com","aol.com","proton.me","protonmail.com"}
 EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
@@ -80,7 +80,7 @@ def parse(txt,url,title,snip):
  words=("empresa","serviços","servicos","prestador","profissional","eletric","hidrául","hidraul","limpeza","reforma","manutenção","manutencao","constru");joined=(title+" "+snip+" "+txt[:3500]).lower()
  if not any(w in joined for w in words):return []
  whats=("whatsapp" in joined or "wa.me" in joined or "whats" in joined)
- return [{"email":e,"phone":next(iter(phones),None),"whatsapp":whats,"company":title[:150] or host,"category":"serviços gerais","source":url,"confidence":0.65} for e in emails]
+ return [{"email":e,"phone":next(iter(phones),None),"whatsapp":whats,"company":title[:100] or host[:100],"category":"serviços gerais","source":url,"confidence":0.65} for e in emails]
 def add(c):
  p={"companyname":c["company"],"emailaddress1":c["email"],"telephone1":c["phone"],"websiteurl":c["source"][:200],"subject":"ServiceApp São Paulo prospect","description":"Public business source; review before outreach."}
  p.update({fld("city"):"São Paulo",fld("category"):c["category"],fld("sourceurl"):c["source"],fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
