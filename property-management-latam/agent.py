@@ -64,7 +64,7 @@ def add(x):
  if api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid","$top":"1"}).get("value"):return False
  p={"companyname":x["company"][:100],"emailaddress1":x["email"],"websiteurl":x["url"][:200],"subject":SUBJECT,
  "description":("Potential B2B property-management prospect. Public source: "+x["source"]+" | Product: "+SITE+" | Verify fit and lawful contact basis before outreach.")[:1800]}
- p.update({fld("city"):x["country"]+" — "+x["market"],fld("category"):"property management / condominium administration",fld("sourceurl"):x["source"][:200],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):0.7,fld("suppressed"):False,fld("deliverystatus"):"discovered"})
+ p.update({fld("city"):x["country"],fld("category"):"property management / condominium administration",fld("sourceurl"):x["source"][:200],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):0.7,fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p);return True
 def collect():
  existing=len(rows());added=0
