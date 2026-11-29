@@ -19,6 +19,8 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install requests
+      - name: Validate Python syntax
+        run: python -m py_compile property-management-latam/agent.py
       - name: Discover LATAM property managers and send owner report
         env:
           DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
