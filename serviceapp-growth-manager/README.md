@@ -1,43 +1,37 @@
-# ServiceApp Growth Manager — São Paulo
+# ServiceApp Growth Readiness Monitor — São Paulo
 
-A lightweight orchestration layer that reuses the existing ServiceApp marketing agents instead of duplicating them.
+This workflow fills a gap in the existing marketing setup: it audits the acquisition funnel rather than duplicating content creation, social listening or provider prospecting.
 
-## What it does
+## Daily tasks
 
-- Runs daily at 10:15 São Paulo time through GitHub Actions.
-- Checks out the existing Social-Media-Bot, Social-Groups-Bot and Comment-to-DM-Bot repositories.
-- Reuses their PT-BR scripts, service categories, local campaign links and download configuration.
-- Produces one consolidated daily campaign brief as a GitHub Issue.
-- Rotates the service category and São Paulo neighborhood angle.
-- Includes customer and provider post drafts, two short Reel scripts, campaign links, and a manual checklist.
-- Updates the same day's issue on a rerun instead of creating duplicates.
+- Runs daily at 10:15 São Paulo time.
+- Reuses the existing 20-city / 5-service campaign definitions.
+- Checks all 100 Brazil landing-page URLs for HTTP availability, ServiceApp branding and a working Google Play CTA.
+- Checks that city/service slugs agree between the existing traffic generator and landing-page generator.
+- Checks the main ServiceApp, Google Play and App Store destinations.
+- Prepares distinct UTM links for Instagram bio, Reels, Facebook groups, WhatsApp referrals and offline QR campaigns.
+- Detects whether Google Analytics / gtag appears on a sample of landing pages.
+- Creates or updates one daily GitHub Issue with results and failed URLs.
 
-## What it deliberately does not do
+## What it does not duplicate
 
-- Does not require Meta Developers, Instagram/Facebook API credentials, or AWS access.
-- Does not automatically publish, comment, send Instagram/Facebook DMs, WhatsApp messages or marketing emails.
-- Does not start a second Social-Groups-Bot scan or duplicate the Dataverse outreach agent.
-- Does not spend money or launch paid campaigns.
+- Social-Media-Bot owns content drafts, Reels scripts, traffic/campaign assets and referral prompts.
+- Social-Groups-Bot owns the existing four-hour public-mention scan and landing-page generator/hosting.
+- Comment-to-DM-Bot owns download, QR and Click-to-WhatsApp assets.
+- Working-AI-Agents/serviceapp-sao-paulo-outreach owns business/provider discovery and CRM workflows.
 
-Publishing remains a manual action through the ordinary account interface. The report is designed to give the owner a daily, ready-to-review package and point to the existing agent outputs.
+## No developer account required
 
-## Existing components reused
+The monitor uses public GitHub source checkouts and ordinary HTTP requests. It does not require Meta Developers, Instagram/Facebook API credentials, AWS access, or access to the app backend.
 
-- ServiceAppmobi/Social-Media-Bot: Reels scripts, PT-BR community profile, service/city campaign definitions.
-- ServiceAppmobi/Social-Groups-Bot: public social listening and lead notifications (its own schedule remains unchanged).
-- ServiceAppmobi/Comment-to-DM-Bot: download page, QR generator, PT-BR keyword rules and Click-to-WhatsApp page.
-- Working-AI-Agents/serviceapp-sao-paulo-outreach: separate business/provider prospecting with Dataverse CRM and explicit owner approval.
+## UTM attribution limitation
 
-## Schedule and access
+UTM links label traffic sources, but they only become measurable in analytics if the landing pages send events to a configured analytics property. The daily report checks for common Google Analytics / gtag markers; it does not claim that GA4 is configured or that conversions are being tracked.
 
-The workflow uses public repository checkouts and the built-in GitHub Actions token to create/update an issue in this repository. No third-party developer account or API key is required.
+## Safety and scope
 
-The generated brief flags that the WhatsApp number in Comment-to-DM-Bot is configured with country calling code +34. Verify whether this is intentional before using it in Brazilian campaigns.
+No posts, comments, DMs, WhatsApp messages, emails or paid ads are sent. The report measures page availability and configuration only, not reach, installs, registrations or conversions.
 
 ## Run manually
 
 GitHub → Working-AI-Agents → Actions → ServiceApp Growth Manager — São Paulo → Run workflow.
-
-## Important
-
-A generated draft is not a published post. The workflow reports preparation, not reach, installs or registrations. Real performance measurement still requires reliable campaign analytics and install/registration events.
