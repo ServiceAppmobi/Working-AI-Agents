@@ -1,6 +1,10 @@
 name: ServiceApp Growth Manager — São Paulo
 
 on:
+  push:
+    paths:
+      - 'serviceapp-growth-manager/**'
+      - '.github/workflows/serviceapp-growth-manager.yml'
   schedule:
     - cron: "15 13 * * *" # 10:15 São Paulo (UTC-3)
   workflow_dispatch:
