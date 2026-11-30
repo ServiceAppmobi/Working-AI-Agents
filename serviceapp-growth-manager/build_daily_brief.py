@@ -164,6 +164,12 @@ def main():
     ]
     for label, url, status, content_type in main_results:
         lines.append(f"- {label}: HTTP {status or 'network error'} — {url}")
+    destination_issues = [
+        (label, url, status)
+        for label, url, status, content_type in main_results
+        if status != 200
+    ]
+
     lines += ["", "## Campaign configuration consistency"]
     if config_mismatches:
         lines.extend(f"- WARNING: {x}" for x in config_mismatches)
@@ -191,6 +197,17 @@ def main():
         for item in failed[:100]:
             detail = "; ".join(item["issues"])
             lines.append(f"- [{item['city']} / {item['service']}]({item['url']}) — {detail}")
+
+    lines += ["", "## Follow-up required"]
+    if destination_issues:
+        for label, url, status in destination_issues:
+            lines.append(f"- CHECK: {label} returned HTTP {status or 'network error'} — {url}")
+    else:
+        lines.append("- Main website and both app-store destinations returned HTTP 200.")
+    if wa_country != "55":
+        lines.append(f"- CHECK: WhatsApp contact uses country code +{wa_country}, not Brazil (+55). Confirm this is intentional before Brazilian promotion.")
+    if analytics_present == 0:
+        lines.append("- ACTION: install/verify analytics on landing pages before relying on UTM campaign attribution.")
 
     lines += [
         "",
