@@ -14,28 +14,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  daily-growth-brief:
+  daily-growth-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Growth Manager
         uses: actions/checkout@v4
 
-      - name: Reuse Social-Media-Bot assets
+      - name: Reuse Social-Media-Bot campaign definitions
         uses: actions/checkout@v4
         with:
           repository: ServiceAppmobi/Social-Media-Bot
           ref: main
           path: .sources/Social-Media-Bot
 
-      - name: Reuse Social-Groups-Bot assets
+      - name: Reuse Social-Groups-Bot landing-page generator
         uses: actions/checkout@v4
         with:
           repository: ServiceAppmobi/Social-Groups-Bot
           ref: main
           path: .sources/Social-Groups-Bot
 
-      - name: Reuse Comment-to-DM-Bot assets
+      - name: Reuse Comment-to-DM-Bot download configuration
         uses: actions/checkout@v4
         with:
           repository: ServiceAppmobi/Comment-to-DM-Bot
@@ -47,21 +47,21 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build São Paulo daily growth brief
+      - name: Audit campaign landing pages and destinations
         env:
           SOCIAL_MEDIA_DIR: ${{ github.workspace }}/.sources/Social-Media-Bot
           SOCIAL_GROUPS_DIR: ${{ github.workspace }}/.sources/Social-Groups-Bot
           COMMENT_DM_DIR: ${{ github.workspace }}/.sources/Comment-to-DM-Bot
         run: python serviceapp-growth-manager/build_daily_brief.py
 
-      - name: Create or update today's GitHub issue
+      - name: Create or update today's report
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
             const body = fs.readFileSync('growth-brief.md', 'utf8');
             const date = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-            const title = 'ServiceApp Growth Brief — São Paulo — ' + date;
+            const title = 'ServiceApp Growth Readiness — São Paulo — ' + date;
             const allIssues = await github.paginate(github.rest.issues.listForRepo, {
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -76,7 +76,7 @@ jobs:
                 issue_number: existing.number,
                 body
               });
-              core.info('Updated existing growth brief issue #' + existing.number);
+              core.info('Updated existing growth readiness report #' + existing.number);
             } else {
               const created = await github.rest.issues.create({
                 owner: context.repo.owner,
@@ -84,5 +84,5 @@ jobs:
                 title,
                 body
               });
-              core.info('Created growth brief issue #' + created.data.number);
+              core.info('Created growth readiness report #' + created.data.number);
             }
