@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Build a São Paulo-focused daily growth brief from existing ServiceApp assets.
+"""Audit ServiceApp's existing growth funnel without duplicating its agents.
 
-This is an orchestration/reporting layer. It does not publish to social networks,
-send DMs, contact prospects, or require Meta Developer credentials.
+Checks generated campaign landing pages, app-store CTAs, source definitions,
+and creates source-specific UTM links. It does not publish or message anyone.
 """
 from __future__ import annotations
 
 import ast
+import concurrent.futures
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("America/Sao_Paulo")
-TODAY = datetime.now(TZ)
-DATE = TODAY.date().isoformat()
+NOW = datetime.now(TZ)
+DATE = NOW.date().isoformat()
+UA = "ServiceApp-Growth-Readiness-Audit/1.0 (+https://github.com/ServiceAppmobi/Working-AI-Agents)"
 
 
 def read_constant(path: Path, name: str):
@@ -25,11 +31,50 @@ def read_constant(path: Path, name: str):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(t, ast.Name) and t.id == name for t in targets):
                 return ast.literal_eval(node.value)
-    raise ValueError(f"Constant {name} not found in {path}")
+    raise ValueError(f"Could not read literal constant {name} from {path}")
 
 
-def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+def fetch(url: str, timeout: int = 18):
+    req = Request(url, headers={"User-Agent": UA})
+    try:
+        with urlopen(req, timeout=timeout) as response:
+            raw = response.read(1_500_000)
+            return response.status, response.headers.get("Content-Type", ""), raw.decode("utf-8", "replace")
+    except HTTPError as exc:
+        return exc.code, "", ""
+    except (URLError, TimeoutError, OSError) as exc:
+        return 0, str(exc)[:180], ""
+
+
+def audit_page(item):
+    city_slug, city_name, service_slug, service_name, lang = item
+    slug = f"br-{service_slug}-{city_slug}"
+    url = f"{LANDING_BASE}{slug}/"
+    status, content_type, html = fetch(url)
+    issues = []
+    if status != 200:
+        issues.append(f"HTTP {status or 'network error'}")
+    if status == 200 and "play.google.com/store/apps/details?id=pl.serviceapp" not in html:
+        issues.append("Google Play CTA missing")
+    if status == 200 and "serviceapp" not in html.lower():
+        issues.append("ServiceApp brand text missing")
+    if status == 200 and "text/html" not in content_type.lower():
+        issues.append(f"unexpected content type: {content_type}")
+    has_analytics = any(marker in html for marker in (
+        "googletagmanager.com/gtag/js",
+        "google-analytics.com/g/collect",
+        "gtag('config'",
+        'gtag("config"',
+    ))
+    return {
+        "city": city_name,
+        "service": service_name,
+        "slug": slug,
+        "url": url,
+        "status": status,
+        "issues": issues,
+        "analytics": has_analytics,
+    }
 
 
 def main():
@@ -37,125 +82,135 @@ def main():
     social_groups = Path(os.environ["SOCIAL_GROUPS_DIR"])
     comment_dm = Path(os.environ["COMMENT_DM_DIR"])
 
-    reels = read_constant(social_media / "reels_scripts.py", "REELS_BR")
-    groups = read_constant(social_media / "instagram_groups.py", "GROUPS")
-    services = read_constant(social_media / "traffic_bot.py", "BR_SERVICES")
-    landing_base = read_constant(social_media / "traffic_bot.py", "LANDING_BASE")
-    rules = load_json(comment_dm / "data" / "rules.json")
+    traffic = social_media / "traffic_bot.py"
+    generator = social_groups / "generate_landing.py"
+    traffic_cities = read_constant(traffic, "BR_CITIES")
+    traffic_services = read_constant(traffic, "BR_SERVICES")
+    landing_base = read_constant(traffic, "LANDING_BASE")
+    generated_cities = read_constant(generator, "CITIES_BR")
+    generated_services = read_constant(generator, "SERVICES_BR")
+    rules = json.loads((comment_dm / "data" / "rules.json").read_text(encoding="utf-8"))
 
-    sp_group = next((g for g in groups if "sao paulo" in g.get("city", "").lower()), None)
-    if not sp_group:
-        raise RuntimeError("The existing Social-Media-Bot has no São Paulo group profile.")
+    global LANDING_BASE
+    LANDING_BASE = landing_base
 
-    neighborhoods = ["Vila Mariana", "Moema", "Saúde", "Pinheiros", "Ipiranga", "Aclimação"]
-    service_slug, service_label = services[TODAY.toordinal() % len(services)]
-    neighborhood = neighborhoods[TODAY.toordinal() % len(neighborhoods)]
-    landing_url = f"{landing_base}br-{service_slug}-sao-paulo/"
-    play_url = rules.get("appLinks", {}).get("android", "https://play.google.com/store/apps/details?id=pl.serviceapp&pli=1")
+    expected_cities = {x[0] for x in traffic_cities}
+    expected_services = {x[0] for x in traffic_services}
+    generator_cities = {x[0] for x in generated_cities}
+    generator_services = {x[0] for x in generated_services}
+    config_mismatches = []
+    if expected_cities != generator_cities:
+        config_mismatches.append("City slugs differ between Social-Media-Bot and Social-Groups-Bot landing generator.")
+    if expected_services != generator_services:
+        config_mismatches.append("Service slugs differ between Social-Media-Bot and Social-Groups-Bot landing generator.")
 
-    customer_post = (
-        f"Precisa de {service_label.lower()} em {neighborhood}, São Paulo? 🔧\n\n"
-        "Com o ServiceApp, você cria seu pedido pelo celular e prestadores compatíveis "
-        "podem receber a solicitação. Quando um profissional aceita, vocês podem entrar "
-        "em contato diretamente.\n\n"
-        f"Conheça o aplicativo: {landing_url}\n"
-        "Conta oficial ServiceApp"
-    )
-    provider_post = (
-        f"Você trabalha como {service_label.lower()} em São Paulo? 👷\n\n"
-        "Receba oportunidades de serviço pela ServiceApp e escolha se deseja aceitar cada pedido. "
-        "Sem mensalidade e sem comissão sobre o valor do serviço.\n\n"
-        f"Conheça o aplicativo: {landing_url}\n"
-        "Conta oficial ServiceApp"
-    )
+    pages = [
+        (city_slug, city_name, service_slug, service_name, "pt")
+        for city_slug, city_name in traffic_cities
+        for service_slug, service_name in traffic_services
+    ]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(audit_page, pages))
 
-    consumer_reel = (
-        f"REELS — CLIENTES (15 segundos)\n"
-        f"0–2s: Precisa de {service_label.lower()} em {neighborhood}?\n"
-        "3–11s: Crie seu pedido pelo ServiceApp e deixe que profissionais compatíveis recebam a solicitação.\n"
-        f"12–15s: Baixe grátis. Link: {landing_url}"
-    )
-    provider_reel = (
-        "REELS — PRESTADORES (15 segundos)\n"
-        "0–2s: Você é profissional autônomo em São Paulo?\n"
-        "3–11s: Receba pedidos e decida quais oportunidades aceitar. Sem mensalidade e sem comissão sobre o serviço.\n"
-        f"12–15s: Conheça o ServiceApp: {landing_url}"
-    )
+    healthy = sum(1 for r in results if r["status"] == 200 and not r["issues"])
+    failed = [r for r in results if r["issues"]]
+    analytics_pages = [r for r in results if r["analytics"]]
+    sample = results[:min(5, len(results))]
+    analytics_present = sum(1 for r in sample if r["analytics"])
 
-    existing_provider_reel = reels[1] if len(reels) > 1 else "No existing PT-BR provider Reel was found."
-    pt_rule = next((r for r in rules.get("rules", []) if r.get("id") == "serviceapp-download-pt-br"), None)
-    wa_phone = str(rules.get("whatsapp", {}).get("phone", ""))
-    wa_country = wa_phone[:2] if wa_phone else "not configured"
+    # Use existing landing-page slugs; UTM parameters distinguish channels, not duplicate pages.
+    default_service = "eletricista" if "eletricista" in expected_services else next(iter(sorted(expected_services)))
+    target = f"{LANDING_BASE}br-{default_service}-sao-paulo/"
+    channels = [
+        ("instagram", "organic_social", "bio"),
+        ("instagram", "organic_social", "reels"),
+        ("facebook", "community", "groups"),
+        ("whatsapp", "referral", "partner_share"),
+        ("qr", "offline", "flyer"),
+    ]
+    tracked = [
+        (name, target + "?" + urlencode({
+            "utm_source": source,
+            "utm_medium": medium,
+            "utm_campaign": "serviceapp_sao_paulo_growth",
+            "utm_content": content,
+        }))
+        for name, source, medium, content in channels
+    ]
+
+    app_links = rules.get("appLinks", {})
+    wa_number = str(rules.get("whatsapp", {}).get("phone", ""))
+    wa_country = wa_number[:2] if wa_number else "unknown"
+
+    main_checks = [
+        ("ServiceApp website", "https://serviceapp.mobi"),
+        ("Google Play listing", app_links.get("android", "https://play.google.com/store/apps/details?id=pl.serviceapp&pli=1")),
+        ("App Store listing", app_links.get("ios", "https://apps.apple.com/ie/app/pl-serviceapp/id1253478797")),
+    ]
+    main_results = [(label, url, *fetch(url)[:2]) for label, url in main_checks]
 
     lines = [
-        f"# ServiceApp Growth Brief — São Paulo — {DATE}",
+        f"# ServiceApp Growth Readiness — São Paulo — {DATE}",
         "",
-        f"Generated: {TODAY.strftime('%Y-%m-%d %H:%M %Z')}",
+        f"Audit time: {NOW.strftime('%Y-%m-%d %H:%M %Z')}",
         "",
-        "## Today's focus",
-        "- Audience: customers and independent service providers",
-        f"- Service category: {service_label}",
-        f"- Neighborhood angle: {neighborhood}",
-        f"- Existing Social-Media-Bot profile: {sp_group.get('name')}",
-        "- Existing Social-Groups-Bot scan: public indexed mentions; this brief does not launch a second scan",
+        "## Landing-page health",
+        f"- Expected pages from existing campaign definitions: {len(pages)}",
+        f"- Pages returning HTTP 200 with required CTA: {healthy}",
+        f"- Pages requiring attention: {len(failed)}",
+        f"- Sampled pages with detectable Google Analytics / gtag code: {analytics_present}/{len(sample)}",
         "",
-        "## Ready-to-review content (Brazilian Portuguese)",
+        "## Main destination checks",
+    ]
+    for label, url, status, content_type in main_results:
+        lines.append(f"- {label}: HTTP {status or 'network error'} — {url}")
+    lines += ["", "## Campaign configuration consistency"]
+    if config_mismatches:
+        lines.extend(f"- WARNING: {x}" for x in config_mismatches)
+    else:
+        lines.append("- City and service slug definitions match between the traffic generator and landing-page generator.")
+
+    lines += ["", "## Source-specific campaign links", "Use a different link for each channel so visits can be distinguished if analytics is installed."]
+    for name, url in tracked:
+        lines.append(f"- {name}: {url}")
+    if analytics_present == 0:
+        lines += [
+            "",
+            "**Attribution warning:** no Google Analytics / gtag marker was detected on the sampled landing pages. UTM links are prepared, but they will not produce GA4 source reports until analytics is installed and verified.",
+        ]
+    else:
+        lines += [
+            "",
+            f"Analytics marker detected on {analytics_present} of {len(sample)} sampled pages. Confirm the GA4 property receives events before treating UTM reports as complete.",
+        ]
+
+    lines += ["", "## Pages requiring attention"]
+    if not failed:
+        lines.append("- None detected.")
+    else:
+        for item in failed[:100]:
+            detail = "; ".join(item["issues"])
+            lines.append(f"- [{item['city']} / {item['service']}]({item['url']}) — {detail}")
+
+    lines += [
         "",
-        "### Customer post",
-        customer_post,
+        "## Existing WhatsApp configuration",
+        f"- Current configured country calling code: +{wa_country}",
+        "- Confirm the contact number is intended for Brazilian campaigns before using WhatsApp calls to action.",
         "",
-        "### Provider post",
-        provider_post,
+        "## Existing agents — no duplicate work launched",
+        "- Social-Media-Bot continues to own daily drafts, Reels scripts, traffic and referral assets.",
+        "- Social-Groups-Bot continues its existing four-hour public-mention scan and landing-page hosting.",
+        "- Comment-to-DM-Bot continues to own download, QR and Click-to-WhatsApp assets.",
+        "- Working-AI-Agents/serviceapp-sao-paulo-outreach continues provider/business discovery and CRM workflows.",
+        "- This monitor only audits the funnel, checks landing pages and prepares channel-specific UTM links.",
         "",
-        "### Customer Reel",
-        consumer_reel,
-        "",
-        "### Provider Reel",
-        provider_reel,
-        "",
-        "### Existing Reel asset (reference from Social-Media-Bot)",
-        existing_provider_reel.strip(),
-        "",
-        "## Campaign links",
-        f"- São Paulo landing page: {landing_url}",
-        f"- Google Play: {play_url}",
-        "- Existing Comment-to-DM download page: https://serviceappmobi.github.io/Comment-to-DM-Bot/whatsapp.html?src=growth-manager",
-        f"- Existing PT-BR keyword rule present: {'yes' if pt_rule else 'no'}",
-        "",
-        "## Suggested local tags",
-        "#ServiceApp #SaoPaulo #VilaMariana #Moema #Pinheiros #Servicos #PrestadoresDeServico",
-        "",
-        "## Existing agents — division of work",
-        "- Social-Media-Bot: daily content drafts, Reels scripts, traffic/campaign issue and referral prompts. It prepares materials; it does not publish them.",
-        "- Social-Groups-Bot: scheduled scan of publicly indexed Facebook/TikTok/WhatsApp mentions and lead notifications. It is not a social-post scheduler.",
-        "- Comment-to-DM-Bot: download/QR/Click-to-WhatsApp landing page and GitHub issue-comment rules. It does not send Instagram/Facebook DMs without Meta integration.",
-        "- Working-AI-Agents / serviceapp-sao-paulo-outreach: business/provider prospect research, Dataverse CRM and owner-approved email campaigns.",
-        "- This Growth Manager: combines existing assets into one São Paulo daily brief; it does not repeat the scans or CRM outreach.",
-        "",
-        "## Checks and cautions",
-        f"- Comment-to-DM WhatsApp contact currently has country calling code +{wa_country}; confirm that this is the intended Brazilian campaign contact before using WhatsApp CTAs.",
-        "- Existing Social-Media-Bot and Social-Groups-Bot drafts are not proof of publication. Publish only through approved account access and within each platform's rules.",
-        "- Do not claim that a provider is available or that a request will definitely be accepted.",
-        "- No Meta Developer account, Instagram/Facebook API token, paid ads, or external message sending is used by this workflow.",
-        "",
-        "## Manual action checklist",
-        "- [ ] Review the customer post and Reel.",
-        "- [ ] Review the provider post and Reel.",
-        "- [ ] Confirm the WhatsApp contact number before using WhatsApp links.",
-        "- [ ] Publish through the normal account interface, where permitted.",
-        "- [ ] Record post reach, link clicks, installs and registrations in the campaign tracker.",
-        "",
-        "## Existing workflow links",
-        "- [Social-Media-Bot Actions](https://github.com/ServiceAppmobi/Social-Media-Bot/actions)",
-        "- [Social-Groups-Bot Actions](https://github.com/ServiceAppmobi/Social-Groups-Bot/actions)",
-        "- [Comment-to-DM-Bot](https://github.com/ServiceAppmobi/Comment-to-DM-Bot)",
-        "- [São Paulo Outreach Agent](https://github.com/ServiceAppmobi/Working-AI-Agents/tree/main/serviceapp-sao-paulo-outreach)",
-        "",
-        "---",
-        "This brief is a reviewable campaign pack, not evidence that content was published or that installs occurred.",
+        "## Scope",
+        "- No Meta Developer credentials, AWS access, social publishing, comments, DMs, WhatsApp messages, emails or paid campaigns are used.",
+        "- HTTP 200 checks prove page reachability only; they do not prove Google indexing, app installs, registrations or conversion.",
     ]
     Path("growth-brief.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"Created growth-brief.md for {DATE}; focus={service_label}/{neighborhood}")
+    print(f"Audited {len(results)} landing pages: {healthy} healthy, {len(failed)} need attention.")
 
 
 if __name__ == "__main__":
