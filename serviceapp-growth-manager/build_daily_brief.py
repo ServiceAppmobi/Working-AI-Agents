@@ -122,11 +122,11 @@ def main():
     default_service = "eletricista" if "eletricista" in expected_services else next(iter(sorted(expected_services)))
     target = f"{LANDING_BASE}br-{default_service}-sao-paulo/"
     channels = [
-        ("instagram", "organic_social", "bio"),
-        ("instagram", "organic_social", "reels"),
-        ("facebook", "community", "groups"),
-        ("whatsapp", "referral", "partner_share"),
-        ("qr", "offline", "flyer"),
+        ("Instagram bio", "instagram", "organic_social", "bio"),
+        ("Instagram Reels", "instagram", "organic_social", "reels"),
+        ("Facebook groups", "facebook", "community", "groups"),
+        ("WhatsApp referrals", "whatsapp", "referral", "partner_share"),
+        ("Offline QR", "qr", "offline", "flyer"),
     ]
     tracked = [
         (name, target + "?" + urlencode({
