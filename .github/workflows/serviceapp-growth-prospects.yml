@@ -1,0 +1,26 @@
+name: ServiceApp Influencer and Partner Finder
+on:
+  schedule:
+    - cron: "30 12 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Research public candidates
+        env:
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        run: python serviceapp-growth-manager/find_growth_prospects.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serviceapp-growth-prospects
+          path: growth-prospects/
+          if-no-files-found: error
+          retention-days: 30
