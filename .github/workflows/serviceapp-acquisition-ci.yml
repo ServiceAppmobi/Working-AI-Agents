@@ -1,0 +1,23 @@
+name: ServiceApp Acquisition Engines CI
+on:
+  pull_request:
+    paths:
+      - "serviceapp-growth-manager/**"
+      - ".github/workflows/serviceapp-acquisition-ci.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile acquisition scripts
+        run: |
+          python -m py_compile serviceapp-growth-manager/find_growth_prospects.py
+          python -m py_compile serviceapp-growth-manager/ga4_attribution_report.py
+      - name: Smoke-test safe no-credential modes
+        run: |
+          env -u TAVILY_API_KEY PROSPECT_OUTPUT_DIR=/tmp/prospects python serviceapp-growth-manager/find_growth_prospects.py
+          env -u GA4_PROPERTY_ID -u GA4_SERVICE_ACCOUNT_JSON ATTRIBUTION_REPORT=/tmp/attribution.md python serviceapp-growth-manager/ga4_attribution_report.py
+          grep -q "Configuration required" /tmp/attribution.md
