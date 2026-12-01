@@ -9,6 +9,11 @@ These scripts extend the existing Growth Manager without replacing Social-Media-
 - No scraping of private profiles, no personal contact harvesting, no outreach and no automatic CRM writes.
 - Requires repository Actions secret TAVILY_API_KEY.
 
+## ServiceApp Docs landing page
+- Relevant provider, creator and partner campaigns may recommend https://docs.serviceapp.mobi/ when the audience needs to prepare quotes, warranties or service manuals for customers.
+- Present Docs as a document-creation tool for service professionals, not as the consumer marketplace for finding a provider.
+- Keep the main ServiceApp app CTA for consumers seeking a provider. Do not insert Docs into unrelated posts, use repetitive unsolicited replies, or imply legal compliance; users should review local requirements.
+
 ## UTM and conversion reporting
 - Daily GA4 Data API report for sessions/users/key events by source, medium and campaign, plus event counts.
 - Requires GA4_PROPERTY_ID and GA4_SERVICE_ACCOUNT_JSON repository secrets.
