@@ -25,6 +25,30 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(payload["description"].split("Original source URL: ", 1)[1], source)
         self.assertEqual(payload["websiteurl"], "https://cleaning.example/contact")
 
+    @patch.object(agent_crm, "api")
+    def test_source_dedup_keeps_query_pages_distinct_and_finds_legacy_rows(self, api):
+        source_id = "https://directory.example/profile?id=1"
+        compact = "https://directory.example/profile"
+        api.return_value = {"value": [
+            {
+                "leadid": "different",
+                "description": "Public source\nOriginal source URL: https://directory.example/profile?id=2",
+                agent_crm.fld("sourceurl"): compact,
+            },
+            {
+                "leadid": "same",
+                "description": "Public source\nOriginal source URL: " + source_id,
+                agent_crm.fld("sourceurl"): compact,
+            },
+        ]}
+        self.assertEqual(agent_crm.get_source(source_id)[0]["leadid"], "same")
+
+        legacy = "https://directory.example/profile?id=3"
+        api.return_value = {"value": [
+            {"leadid": "legacy", "description": "Public business source", agent_crm.fld("sourceurl"): legacy},
+        ]}
+        self.assertEqual(agent_crm.get_source(legacy)[0]["leadid"], "legacy")
+
     def test_public_candidate_does_not_imply_marketing_approval(self):
         candidates = agent_crm.parse(
             "", "https://cleaning.example", "Empresa de limpeza em Guarulhos",

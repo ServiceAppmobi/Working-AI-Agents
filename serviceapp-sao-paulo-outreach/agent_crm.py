@@ -62,8 +62,25 @@ def get_email(e):
 def get_source(url):
  compact=compact_source_url(url)
  if not compact:return []
- safe=compact.replace("'","''")
- return api("GET","/leads",params={"$filter":f"{fld('sourceurl')} eq '{safe}'","$select":"leadid","$top":"1"}).get("value",[])
+ values={}
+ for source in dict.fromkeys((compact,url) if len(url)<=100 else (compact,)):
+  safe=source.replace("'","''")
+  rows=api("GET","/leads",params={
+   "$filter":f"{fld('sourceurl')} eq '{safe}'",
+   "$select":"leadid,description,"+fld("sourceurl"),
+   "$top":"100",
+  }).get("value",[])
+  for row in rows:
+   values[row["leadid"]]=row
+ for row in values.values():
+  evidence=row.get("description") or ""
+  marker="Original source URL: "
+  if marker in evidence:
+   original=evidence.split(marker,1)[1].splitlines()[0]
+   if original==url:return [row]
+  elif row.get(fld("sourceurl"))==url:
+   return [row]
+ return []
 def leads_today(status=None):
  filt=f"{fld('discoveredat')} eq '{TODAY}'"
  if status:filt+=f" and {fld('status')} eq '{status}'"
