@@ -1,4 +1,4 @@
-"""Conservative campaign policy; live activation requires durable delivery evidence."""
+"""Initial campaign send/discovery limits and planned weekly growth."""
 def paused(bounces, complaints, opt_outs, evidence_complete):
     return not evidence_complete or complaints >= 1 or bounces >= 2 or opt_outs >= 2
 

@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+from unittest.mock import Mock
 
 import agent_crm
 
@@ -58,8 +59,47 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertIsNone(candidates[0]["email"])
         self.assertEqual(candidates[0]["category"], "limpeza")
 
+    @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})
+    @patch.object(agent_crm, "update")
+    @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_leads")
+    def test_campaign_sends_only_eligible_business_contacts(self, leads, attempts, update, send):
+        category = agent_crm.fld("category")
+        suppressed = agent_crm.fld("suppressed")
+        leads.return_value = [
+            {"leadid": "eligible", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", category: "limpeza"},
+            {"leadid": "personal", "companyname": "Person", "emailaddress1": "person@gmail.com", category: "limpeza"},
+            {"leadid": "suppressed", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", category: "limpeza", suppressed: True},
+            {"leadid": "unknown", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", category: "não verificada"},
+        ]
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
+            self.assertEqual(agent_crm.send_campaign(), 1)
+        leads.assert_called_once_with("new")
+        attempts.assert_called_once_with()
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[0], "comercial@cleaning.example")
+        self.assertEqual(send.call_args.kwargs["headers_extra"]["List-Unsubscribe"], "<mailto:sender@example.com?subject=Remover%20meu%20email>")
+        self.assertEqual(update.call_count, 2)
+        self.assertEqual(update.call_args_list[-1].args[1][agent_crm.fld("status")], "sent")
+
     @patch.object(agent_crm, "resend")
-    def test_campaign_is_blocked_even_with_ids(self, send):
-        with self.assertRaises(RuntimeError):
-            agent_crm.send_campaign(["123"])
+    @patch.object(agent_crm, "attempts_today", return_value=agent_crm.MAX_SEND)
+    @patch.object(agent_crm, "campaign_leads")
+    def test_campaign_respects_daily_send_cap(self, leads, attempts, send):
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "sender@example.com"}):
+            self.assertEqual(agent_crm.send_campaign(), 0)
+        leads.assert_not_called()
         send.assert_not_called()
+
+    @patch.object(agent_crm.requests, "get")
+    def test_resend_sync_reports_safe_provider_auth_reason(self, get):
+        response = Mock(status_code=401, ok=False)
+        response.json.return_value = {"message": "API key is restricted to only send emails."}
+        get.return_value = response
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key"}):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"HTTP 401\): API key is restricted to only send emails",
+            ):
+                agent_crm.sync()
+        self.assertNotIn("test-key", str(response.json.return_value))

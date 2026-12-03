@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: serviceapp-sp-collect
+  group: serviceapp-sp-send
   cancel-in-progress: false
 jobs:
   collect-propose:
@@ -36,7 +36,23 @@ jobs:
           CRM_FIELD_CITY: ${{ secrets.CRM_FIELD_CITY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: python serviceapp-sao-paulo-outreach/agent_crm.py collect
-      - name: Email full contact report to owner (no prospect sends)
+      - name: Send up to 20 campaign emails to eligible CRM contacts
+        if: inputs.report_only != true
+        env:
+          DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
+          DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
+          DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
+          DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
+          CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
+          CRM_PUBLISHER_PREFIX: ${{ secrets.CRM_PUBLISHER_PREFIX || 'new_' }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          LANDING_PAGE_URL: ${{ secrets.LANDING_PAGE_URL }}
+          APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
+          APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
+        run: python serviceapp-sao-paulo-outreach/agent_crm.py send
+      - name: Email full contact report to owner
+        if: always()
         env:
           DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
           DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}

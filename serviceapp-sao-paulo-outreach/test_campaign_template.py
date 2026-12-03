@@ -42,6 +42,20 @@ class TemplateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render_campaign("A", "limpeza", "javascript:alert(1)", "https://play.example", "https://apple.example", "https://example.com")
 
+    def test_accepts_mailto_unsubscribe_address(self):
+        body = render_campaign(
+            "A", "limpeza", "https://mobile.serviceapp.mobi", "https://play.example",
+            "https://apple.example", "mailto:sender@example.com?subject=Remover%20meu%20email",
+        )
+        self.assertIn("mailto:sender@example.com?subject=Remover%20meu%20email", body)
+
+    def test_rejects_invalid_mailto_unsubscribe_address(self):
+        with self.assertRaises(ValueError):
+            render_campaign(
+                "A", "limpeza", "https://mobile.serviceapp.mobi", "https://play.example",
+                "https://apple.example", "mailto:javascript:alert(1)",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

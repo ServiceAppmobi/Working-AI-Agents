@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """ServiceApp outreach CRM-first agent."""
 import os,sys,re,html,datetime,time,json,base64,hmac,hashlib,uuid
+from email.utils import parseaddr
 from urllib.parse import urlparse,urlsplit,urlunsplit,quote
 import requests
 from municipalities import cities_for_day, mentions_city
@@ -12,6 +13,7 @@ MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com"
 QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
 ROLE={"contato","contact","comercial","atendimento","vendas","info","orcamento","orçamento","servicos","service","administrativo","office","hello","suporte"}
 PERSONAL={"gmail.com","hotmail.com","outlook.com","yahoo.com","icloud.com","live.com","aol.com","proton.me","protonmail.com"}
+KNOWN_CATEGORIES={"elétrica","hidráulica","limpeza","reformas","ar-condicionado","jardinagem","montagem"}
 EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
 def base():
  u=os.getenv("DATAVERSE_URL","").strip().rstrip("/")
@@ -152,12 +154,13 @@ def collect():
     add(c);n+=1
     if n>=limit:break
  print(f"CRM leads collected: {n} (daily cap {MAX_DAILY})")
-def resend(to,subj,body,text=None,idempotency_key=None,attachments=None):
+def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None):
  key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
  d={"from":sender,"to":[to],"subject":subj,"html":body}
  if text:d["text"]=text
  if attachments:d["attachments"]=attachments
+ if headers_extra:d["headers"]=headers_extra
  headers={"Authorization":"Bearer "+key}
  if idempotency_key:headers["Idempotency-Key"]=idempotency_key
  r=requests.post(RESEND+"/emails",headers=headers,json=d,timeout=30);r.raise_for_status();return r.json()
@@ -191,14 +194,15 @@ def propose():
  resend(recipient,f"ServiceApp: {stats['new_today']} new / {stats['total']} total contacts — {TODAY}",body,
         f"New contacts today: {stats['new_today']}. Total campaign contacts: {stats['total']}. "
         f"Recorded sent today: {stats['sent_today']}; recorded sent total: {stats['sent_total']}. "
-        "Prospect sending is disabled. See the HTML report for the full contact list.",
+        f"Campaign emails recorded as sent today: {stats['sent_today']}. "
+        "See the HTML report for the full contact list.",
         idempotency_key="serviceapp-daily-report-"+TODAY+"-"+hashlib.sha256(body.encode("utf-8")).hexdigest()[:32],
         attachments=[{"filename":f"serviceapp-campaign-{TODAY}.html",
                       "content":base64.b64encode(body.encode("utf-8")).decode("ascii"),
                       "content_type":"text/html"}])
  print(f"Campaign report: new_today={stats['new_today']}, total={stats['total']}, "
        f"recorded_sent_today={stats['sent_today']}, recorded_sent_total={stats['sent_total']}")
- print("Daily discovery report sent; campaign sending remains blocked.")
+ print("Daily CRM contact report sent.")
 def approve_campaign(ids):
  candidates=campaign_leads("proposed")
  approved=[]
@@ -236,7 +240,52 @@ def send_test_email():
  resend(os.getenv("ADMIN_EMAIL"),"ServiceApp — teste do novo email",render_email("Teste","limpeza",preview_url),"Email de teste do template ServiceApp. Nenhuma mensagem foi enviada a prestadores.")
  print("Test email sent only to ADMIN_EMAIL; no prospect emails sent.")
 def send_campaign(ids=None):
- raise RuntimeError("Campaign sending is disabled: verified LGPD review and durable safety-event monitoring are not implemented.")
+ if not os.getenv("RESEND_API_KEY"):raise RuntimeError("RESEND_API_KEY missing")
+ sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1]
+ if not EMAIL.fullmatch(sender_email):raise RuntimeError("EMAIL_FROM must contain a valid mailbox")
+ remaining=max(0,MAX_SEND-attempts_today())
+ if not remaining:
+  print(f"Campaign emails sent: 0 (daily cap {MAX_SEND} already reached)")
+  return 0
+ candidates=campaign_leads("new")
+ if ids is not None:
+  selected=set(ids)
+  candidates=[r for r in candidates if r["leadid"] in selected]
+ candidates=[r for r in candidates
+             if not r.get(fld("suppressed"))
+             and role_email(r.get("emailaddress1"))
+             and r.get(fld("category")) in KNOWN_CATEGORIES]
+ sent=0
+ for row in candidates[:remaining]:
+  lead_id=row["leadid"]
+  timestamp=datetime.datetime.now(TZ).isoformat()
+  update(lead_id,{fld("status"):"sending",fld("lastsentat"):timestamp,fld("deliverystatus"):"sending"})
+  unsubscribe="mailto:"+sender_email+"?subject="+quote("Remover meu email")
+  body=render_email(row.get("companyname") or "profissional",row[fld("category")],unsubscribe)
+  try:
+   response=resend(
+    row["emailaddress1"],
+    "ServiceApp — mais clientes para seus serviços",
+    body,
+    "Conheça o ServiceApp: https://mobile.serviceapp.mobi",
+    idempotency_key="serviceapp-prospect-"+lead_id,
+    headers_extra={"List-Unsubscribe":"<"+unsubscribe+">"},
+   )
+  except requests.RequestException as exc:
+   update(lead_id,{fld("status"):"failed",fld("deliverystatus"):"failed"})
+   status=getattr(getattr(exc,"response",None),"status_code",None)
+   detail=type(exc).__name__+(f" (HTTP {status})" if status else "")
+   print(f"Campaign send failed for one CRM contact ({detail}); status marked failed.")
+   continue
+  message_id=response.get("id") if isinstance(response,dict) else None
+  if not message_id:
+   update(lead_id,{fld("status"):"failed",fld("deliverystatus"):"unknown"})
+   print("Resend returned no message ID for one CRM contact; status marked failed and delivery is unknown.")
+   continue
+  update(lead_id,{fld("status"):"sent",fld("resendid"):message_id,fld("deliverystatus"):"sent"})
+  sent+=1
+ print(f"Campaign emails sent: {sent} (daily cap {MAX_SEND}; eligible contacts attempted: {min(len(candidates),remaining)})")
+ return sent
 def sync():
  # Resend's GET /emails endpoint exposes each sent email's latest delivery event.
  # /events is not the delivery-event feed; delivery webhooks require a public receiver.
@@ -247,7 +296,14 @@ def sync():
  while True:
   params={"limit":100}
   if cursor:params["after"]=cursor
-  r=requests.get(RESEND+"/emails",headers=headers,params=params,timeout=30);r.raise_for_status()
+  r=requests.get(RESEND+"/emails",headers=headers,params=params,timeout=30)
+  if not r.ok:
+   try:
+    error=r.json()
+   except ValueError:
+    error={}
+   detail=error.get("message") or error.get("name") or "Resend rejected the request"
+   raise RuntimeError(f"Resend GET /emails failed (HTTP {r.status_code}): {str(detail)[:240]}")
   data=r.json();items=data.get("data",[])
   if not items:break
   for item in items:
@@ -277,7 +333,7 @@ def sync():
 if __name__=="__main__":
  cmd=sys.argv[1] if len(sys.argv)>1 else ""
  if cmd=="send":send_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else None)
- elif cmd=="approve-send":send_campaign()
+ elif cmd=="approve-send":send_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else [])
  elif cmd=="reject":reject_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else [])
  elif cmd=="test-email":send_test_email()
  else:{"test":test_crm,"collect":collect,"propose":propose,"sync":sync}.get(cmd,lambda:print("Usage test|collect|propose|send [ids]|approve-send ids|reject ids|sync"))()
