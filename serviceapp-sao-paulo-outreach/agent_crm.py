@@ -64,7 +64,7 @@ def get_source(url):
  if not compact:return []
  original=url.replace("'","''")
  source_filter=f"{fld('sourceurl')} eq '{original}'" if len(url)<=100 else ""
- evidence=("Original source URL: "+original).replace("'","''")
+ evidence=("Original source URL: "+url).replace("'","''")
  description_filter=f"contains(description,'{evidence}')"
  filters=[value for value in (source_filter,description_filter) if value]
  rows=api("GET","/leads",params={
