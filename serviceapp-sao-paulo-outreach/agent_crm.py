@@ -63,7 +63,10 @@ def get_source(url):
  compact=compact_source_url(url)
  if not compact:return []
  safe=compact.replace("'","''")
- return api("GET","/leads",params={"$filter":f"{fld('sourceurl')} eq '{safe}'","$select":"leadid","$top":"1"}).get("value",[])
+ original=url.replace("'","''")
+ filt=f"{fld('sourceurl')} eq '{safe}'"
+ if url!=compact and len(url)<=100:filt+=f" or {fld('sourceurl')} eq '{original}'"
+ return api("GET","/leads",params={"$filter":filt,"$select":"leadid","$top":"1"}).get("value",[])
 def leads_today(status=None):
  filt=f"{fld('discoveredat')} eq '{TODAY}'"
  if status:filt+=f" and {fld('status')} eq '{status}'"
