@@ -6,6 +6,7 @@ import requests
 from municipalities import cities_for_day, mentions_city
 from campaign_template import render_campaign
 from campaign_policy import limits
+from campaign_reporting import campaign_contacts, campaign_stats, render_campaign_report
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
 MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com"
 QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
@@ -19,7 +20,7 @@ def base():
 def fld(name):
  prefix=os.getenv("CRM_FIELD_PREFIX","cr841_")
  publisher=os.getenv("CRM_PUBLISHER_PREFIX","new_")
- logical=os.getenv("CRM_FIELD_CITY",prefix+"displayname") if name=="city" else prefix+"serviceapp"+name
+ logical=(os.getenv("CRM_FIELD_CITY") or prefix+"displayname") if name=="city" else prefix+"serviceapp"+name
  return logical if logical.startswith(publisher) else publisher+logical
 def token():
  tenant=os.getenv("DATAVERSE_TENANT_ID");client=os.getenv("DATAVERSE_CLIENT_ID");secret=os.getenv("DATAVERSE_CLIENT_SECRET");org=os.getenv("DATAVERSE_URL","").rstrip("/")
@@ -151,11 +152,12 @@ def collect():
     add(c);n+=1
     if n>=limit:break
  print(f"CRM leads collected: {n} (daily cap {MAX_DAILY})")
-def resend(to,subj,body,text=None,idempotency_key=None):
+def resend(to,subj,body,text=None,idempotency_key=None,attachments=None):
  key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
  d={"from":sender,"to":[to],"subject":subj,"html":body}
  if text:d["text"]=text
+ if attachments:d["attachments"]=attachments
  headers={"Authorization":"Bearer "+key}
  if idempotency_key:headers["Idempotency-Key"]=idempotency_key
  r=requests.post(RESEND+"/emails",headers=headers,json=d,timeout=30);r.raise_for_status();return r.json()
@@ -181,17 +183,21 @@ def report(rows,approve,disapprove):
  disapprove_button=f'<a href="{disapprove}" style="display:inline-block;background:#FFFFFF;color:#1677FF;border:2px solid #1677FF;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:12px 26px;border-radius:6px;margin:6px;">Disapprove</a>'
  return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review the contacts and choose:</p><div style="margin:24px 0;">{approve_button}{disapprove_button}</div><p style="font-size:12px;color:#666;">Buttons open a secure confirmation page. The decision is only applied after the owner confirms.</p>'
 def propose():
- rows=leads_today()
- items=[]
- for r in rows:
-  items.append("<tr><td>"+html.escape(r.get("companyname") or "")+"</td><td>"+html.escape(r.get(fld("city")) or "")+"</td><td>"+html.escape(r.get(fld("category")) or "")+"</td><td>"+html.escape(r.get("emailaddress1") or "")+"</td></tr>")
- body=(f"<h1>ServiceApp Email Campaign — {TODAY}</h1>"
-       f"<p>Novos contatos: {len(rows)} / meta {MAX_DAILY}. Envios da nova campanha: 0 (bloqueados).</p>"
-       "<p>As métricas de reclamações, rejeições e cancelamentos são desconhecidas: monitoramento completo ainda não está disponível. Nenhum contato está aprovado para marketing por ter endereço público.</p>"
-       "<table><tr><th>Nome</th><th>Cidade</th><th>Categoria</th><th>Email</th></tr>"+"".join(items)+"</table>")
- resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp SP: relatório diário {TODAY}",body,
-        "A campanha está bloqueada. Verifique o relatório HTML para detalhes.",
-        idempotency_key="serviceapp-daily-report-"+TODAY+"-"+hashlib.sha256(body.encode("utf-8")).hexdigest()[:32])
+ rows=campaign_contacts(api,fld,base())
+ stats=campaign_stats(rows,fld,TODAY)
+ body=render_campaign_report(rows,fld,TODAY)
+ recipient=os.getenv("ADMIN_EMAIL","").strip()
+ if not EMAIL.fullmatch(recipient):raise RuntimeError("A valid ADMIN_EMAIL is required for the private campaign report")
+ resend(recipient,f"ServiceApp: {stats['new_today']} new / {stats['total']} total contacts — {TODAY}",body,
+        f"New contacts today: {stats['new_today']}. Total campaign contacts: {stats['total']}. "
+        f"Recorded sent today: {stats['sent_today']}; recorded sent total: {stats['sent_total']}. "
+        "Prospect sending is disabled. See the HTML report for the full contact list.",
+        idempotency_key="serviceapp-daily-report-"+TODAY+"-"+hashlib.sha256(body.encode("utf-8")).hexdigest()[:32],
+        attachments=[{"filename":f"serviceapp-campaign-{TODAY}.html",
+                      "content":base64.b64encode(body.encode("utf-8")).decode("ascii"),
+                      "content_type":"text/html"}])
+ print(f"Campaign report: new_today={stats['new_today']}, total={stats['total']}, "
+       f"recorded_sent_today={stats['sent_today']}, recorded_sent_total={stats['sent_total']}")
  print("Daily discovery report sent; campaign sending remains blocked.")
 def approve_campaign(ids):
  candidates=campaign_leads("proposed")
