@@ -6,10 +6,10 @@ from urllib.parse import urlparse,urlsplit,urlunsplit,quote
 import requests
 from municipalities import cities_for_day, mentions_city
 from campaign_template import render_campaign
-from campaign_policy import limits
+from campaign_policy import completed_healthy_weeks, limits
 from campaign_reporting import campaign_contacts, campaign_stats, render_campaign_report
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
-MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com"
+RAMP_START=datetime.date(2026,12,3);MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com"
 QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
 ROLE={"contato","contact","comercial","atendimento","vendas","info","orcamento","orçamento","servicos","service","administrativo","office","hello","suporte"}
 PERSONAL={"gmail.com","hotmail.com","outlook.com","yahoo.com","icloud.com","live.com","aol.com","proton.me","protonmail.com"}
@@ -89,13 +89,17 @@ def leads_today(status=None):
  sel="leadid,companyname,emailaddress1,telephone1,websiteurl,"+",".join(fld(x) for x in ["city","category","sourceurl","whatsapppublic","status","suppressed","confidence","resendid","lastsentat","deliverystatus"])
  return api("GET","/leads",params={"$filter":filt,"$select":sel,"$top":"100"}).get("value",[])
 def campaign_leads(status):
- sel="leadid,companyname,emailaddress1,telephone1,websiteurl,"+",".join(fld(x) for x in ["city","category","sourceurl","whatsapppublic","status","suppressed","confidence","resendid","lastsentat","deliverystatus"])
- return api("GET","/leads",params={"$filter":f"subject eq 'ServiceApp São Paulo prospect' and {fld('status')} eq '{status}'","$select":sel,"$orderby":fld("discoveredat")+" asc","$top":"100"}).get("value",[])
-def attempts_today():
+ return [r for r in campaign_contacts(api,fld,base()) if r.get(fld("status"))==status]
+def campaign_limits(contacts=None):
+ if contacts is None:
+  contacts=campaign_contacts(api,fld,base())
+ healthy=completed_healthy_weeks(contacts,fld,RAMP_START,datetime.date.fromisoformat(TODAY))
+ return (*limits(healthy),healthy)
+def attempts_today(limit=MAX_SEND):
  start=datetime.datetime.combine(datetime.date.fromisoformat(TODAY),datetime.time.min,tzinfo=TZ).astimezone(datetime.timezone.utc)
  end=start+datetime.timedelta(days=1)
  filt=f"{fld('lastsentat')} ge '{start.isoformat()}' and {fld('lastsentat')} lt '{end.isoformat()}'"
- return len(api("GET","/leads",params={"$filter":filt,"$select":"leadid","$top":str(MAX_SEND)}).get("value",[]))
+ return len(api("GET","/leads",params={"$filter":filt,"$select":"leadid","$top":str(limit)}).get("value",[]))
 def update(id,p):api("PATCH",f"/leads({id})",p)
 def compact_source_url(url):
  parts=urlsplit(url)
@@ -103,9 +107,13 @@ def compact_source_url(url):
  compact=urlunsplit((parts.scheme,parts.netloc,parts.path,"",""))
  return compact if len(compact)<=100 else ""
 def role_email(e):
- if not e or "@" not in e:return False
+ if not e or not EMAIL.fullmatch(e):return False
  local,domain=e.lower().split("@",1)
  return domain not in PERSONAL and any(x in re.sub("[^a-z]","",local) for x in ROLE)
+def valid_contact_email(e):
+ return bool(e and EMAIL.fullmatch(e))
+def complete_contact(company,email,phone):
+ return bool((company or "").strip() and valid_contact_email(email) and normphone(phone))
 def normphone(p):
  d=re.sub("\\D","",p or "")
  if d.startswith("55"):d=d[2:]
@@ -115,16 +123,20 @@ def getpage(url):
   r=requests.get(url,timeout=12,headers={"User-Agent":"ServiceApp Outreach Research/1.0"});return r.text if r.status_code==200 and len(r.text)<1000000 else ""
  except:return ""
 def parse(txt,url,title,snip):
- host=(urlparse(url).hostname or "").lower().removeprefix("www.");emails={e.lower().rstrip(".,;:") for e in EMAIL.findall(txt+" "+snip)}
- emails={e for e in emails if role_email(e) and e.split("@")[-1]==host};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
+ emails={e.lower().rstrip(".,;:") for e in EMAIL.findall(txt+" "+snip)}
+ emails={e for e in emails if valid_contact_email(e)};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
  words=("empresa","serviços","servicos","prestador","profissional","eletric","hidrául","hidraul","limpeza","reforma","manutenção","manutencao","constru");joined=(title+" "+snip+" "+txt[:3500]).lower()
  if not any(w in joined for w in words):return []
  categories={"elétrica":("eletricista","elétrica","eletrica"),"hidráulica":("encanador","hidráulica","hidraulica"),"limpeza":("limpeza","faxina"),"reformas":("reforma","pintor","pintura","construção"),"ar-condicionado":("ar-condicionado","ar condicionado","refrigeração"),"jardinagem":("jardinagem","jardineiro"),"montagem":("montador","montagem de móveis")}
  matched=[category for category,terms in categories.items() if any(term in joined for term in terms)]
  whats=("whatsapp" in joined or "wa.me" in joined or "whats" in joined)
- email=sorted(emails)[0] if emails else None
- return [{"email":email,"phone":sorted(phones)[0] if len(phones)==1 else None,"whatsapp":whats,"company":title[:100] or host[:100],"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.65}]
+ email=sorted(emails)[0] if emails else None;phone=sorted(phones)[0] if phones else None
+ company=(title or "").strip()[:100]
+ if not complete_contact(company,email,phone):return []
+ return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.65}]
 def add(c):
+ if not complete_contact(c.get("company"),c.get("email"),c.get("phone")):
+  raise ValueError("Campaign contacts require a name, email, and phone number")
  source=compact_source_url(c["source"])
  if not source or len(c["source"])>1800:raise ValueError("Source URL cannot be represented safely in CRM fields")
  p={"companyname":c["company"],"emailaddress1":c["email"],"telephone1":c["phone"],"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":"Public business source; review before outreach.\nOriginal source URL: "+c["source"]}
@@ -133,27 +145,31 @@ def add(c):
 def collect():
  key=os.getenv("TAVILY_API_KEY")
  if not key:raise RuntimeError("TAVILY_API_KEY missing")
- limit=max(0,MAX_DAILY-len(leads_today()));n=0
+ send_limit,daily_limit,healthy=campaign_limits()
+ already_complete=sum(complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1")) for r in leads_today())
+ limit=max(0,daily_limit-already_complete);n=0
+ print(f"Campaign limits: {send_limit} sends / {daily_limit} complete contacts (healthy weeks: {healthy})")
  cities=cities_for_day(datetime.date.fromisoformat(TODAY))
  for index,city in enumerate(cities):
   if n>=limit:break
   q=QUERIES[(datetime.date.fromisoformat(TODAY).toordinal()+index)%len(QUERIES)].replace("São Paulo",city)
   try:
-   r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10},timeout=30);r.raise_for_status();items=r.json().get("results",[])
+   r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10,"include_raw_content":True},timeout=60);r.raise_for_status();items=r.json().get("results",[])
   except requests.RequestException as e:
    print("Search failure:",str(e)[:150]);continue
   for it in items:
    if n>=limit:break
    url=it.get("url","")
    if not compact_source_url(url) or len(url)>1800:continue
-   title=it.get("title","") or urlparse(url).netloc;snip=it.get("content","")
-   if not mentions_city(title+" "+snip,city):continue
-   for c in parse("",url,title,snip):
+   title=it.get("title","") or "";snip=it.get("content","")
+   raw=it.get("raw_content","") or ""
+   if not mentions_city(title+" "+snip+" "+raw,city):continue
+   for c in parse(raw,url,title,snip):
     if get_source(url) or (c["email"] and get_email(c["email"])):continue
     c["city"]=city
     add(c);n+=1
     if n>=limit:break
- print(f"CRM leads collected: {n} (daily cap {MAX_DAILY})")
+ print(f"CRM leads collected: {n} complete contacts (daily target {daily_limit})")
 def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None):
  key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
@@ -187,8 +203,9 @@ def report(rows,approve,disapprove):
  return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review the contacts and choose:</p><div style="margin:24px 0;">{approve_button}{disapprove_button}</div><p style="font-size:12px;color:#666;">Buttons open a secure confirmation page. The decision is only applied after the owner confirms.</p>'
 def propose():
  rows=campaign_contacts(api,fld,base())
+ send_limit,discovery_limit,healthy=campaign_limits(rows)
  stats=campaign_stats(rows,fld,TODAY)
- body=render_campaign_report(rows,fld,TODAY)
+ body=render_campaign_report(rows,fld,TODAY,send_limit,discovery_limit,healthy)
  recipient=os.getenv("ADMIN_EMAIL","").strip()
  if not EMAIL.fullmatch(recipient):raise RuntimeError("A valid ADMIN_EMAIL is required for the private campaign report")
  resend(recipient,f"ServiceApp: {stats['new_today']} new / {stats['total']} total contacts — {TODAY}",body,
@@ -243,9 +260,10 @@ def send_campaign(ids=None):
  if not os.getenv("RESEND_API_KEY"):raise RuntimeError("RESEND_API_KEY missing")
  sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1]
  if not EMAIL.fullmatch(sender_email):raise RuntimeError("EMAIL_FROM must contain a valid mailbox")
- remaining=max(0,MAX_SEND-attempts_today())
+ daily_send_limit,_,healthy=campaign_limits()
+ remaining=max(0,daily_send_limit-attempts_today(daily_send_limit))
  if not remaining:
-  print(f"Campaign emails sent: 0 (daily cap {MAX_SEND} already reached)")
+  print(f"Campaign emails sent: 0 (daily cap {daily_send_limit} already reached)")
   return 0
  candidates=campaign_leads("new")
  if ids is not None:
@@ -253,8 +271,7 @@ def send_campaign(ids=None):
   candidates=[r for r in candidates if r["leadid"] in selected]
  candidates=[r for r in candidates
              if not r.get(fld("suppressed"))
-             and role_email(r.get("emailaddress1"))
-             and r.get(fld("category")) in KNOWN_CATEGORIES]
+             and complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1"))]
  sent=0
  for row in candidates[:remaining]:
   lead_id=row["leadid"]
@@ -284,7 +301,7 @@ def send_campaign(ids=None):
    continue
   update(lead_id,{fld("status"):"sent",fld("resendid"):message_id,fld("deliverystatus"):"sent"})
   sent+=1
- print(f"Campaign emails sent: {sent} (daily cap {MAX_SEND}; eligible contacts attempted: {min(len(candidates),remaining)})")
+ print(f"Campaign emails sent: {sent} (daily cap {daily_send_limit}; eligible contacts attempted: {min(len(candidates),remaining)}; healthy weeks: {healthy})")
  return sent
 def sync():
  # Resend's GET /emails endpoint exposes each sent email's latest delivery event.

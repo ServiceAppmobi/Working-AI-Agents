@@ -36,7 +36,7 @@ jobs:
           CRM_FIELD_CITY: ${{ secrets.CRM_FIELD_CITY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: python serviceapp-sao-paulo-outreach/agent_crm.py collect
-      - name: Send up to 20 campaign emails to eligible CRM contacts
+      - name: Send up to current daily campaign cap
         if: inputs.report_only != true
         env:
           DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
@@ -45,6 +45,7 @@ jobs:
           DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
           CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
           CRM_PUBLISHER_PREFIX: ${{ secrets.CRM_PUBLISHER_PREFIX || 'new_' }}
+          CRM_FIELD_CITY: ${{ secrets.CRM_FIELD_CITY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           LANDING_PAGE_URL: ${{ secrets.LANDING_PAGE_URL }}

@@ -13,7 +13,7 @@ def campaign_contacts(api, field, crm_base):
         "leadid", "companyname", "emailaddress1", "telephone1", "websiteurl", "description",
         *[field(name) for name in (
             "city", "category", "discoveredat", "status", "lastsentat", "resendid",
-            "deliverystatus", "sourceurl", "suppressed",
+            "deliverystatus", "sourceurl", "suppressed", "suppressionreason",
         )],
     ]
     params = {
@@ -146,7 +146,7 @@ def _table(contacts, field):
     )
 
 
-def render_campaign_report(contacts, field, day):
+def render_campaign_report(contacts, field, day, send_limit=20, discovery_limit=22, healthy_weeks=0):
     stats = campaign_stats(contacts, field, day)
     today = [row for row in contacts if _found_day(row, field) == day]
     previous = [row for row in contacts if _found_day(row, field) != day]
@@ -164,6 +164,8 @@ def render_campaign_report(contacts, field, day):
         f'<strong>Total campaign contacts: {stats["total"]}</strong> | '
         f'With email: {stats["with_email"]}</p>'
         f'<p>Recorded sent today: {stats["sent_today"]} | Recorded sent total: {stats["sent_total"]}</p>'
+        f'<p>Current daily limits: {send_limit} sends / {discovery_limit} complete contacts; '
+        f'completed healthy weeks: {healthy_weeks}</p>'
         '<p>This report covers contact collection and campaign sending. Counts include only this campaign. '
         'CRM send records are not proof of delivery. Blank or unavailable delivery information means unknown, '
         'not zero bounces or complaints. A send timestamp alone does not confirm a send. '
