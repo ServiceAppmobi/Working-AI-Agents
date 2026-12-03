@@ -1,6 +1,6 @@
 # ServiceApp São Paulo Outreach Agent
 
-Daily lead discovery/review outreach for ServiceApp in São Paulo. Dynamics 365 Dataverse is the sole system of record. The outreach workflows do not use Render Postgres.
+Daily discovery for ServiceApp Email Campaign in the 39 municipalities of the Região Metropolitana de São Paulo. Dynamics 365 Dataverse is the system of record. This version is a **draft**: campaign sending and automatic growth are disabled until the safety prerequisites below are implemented and verified.
 
 ## CRM storage
 
@@ -35,19 +35,22 @@ Required:
 
 Entra app must be configured for client-credentials access, created as a Dataverse application user, and assigned a security role permitting Lead create/read/update. Custom columns must exist before running; the agent does not create schema columns automatically.
 
-## Guardrails
+## Campaign safety and current limitations
 
-- Maximum 20 prospects discovered/day; outbound max 10/day.
-- Role-based business emails only; excludes personal mailbox providers and requires email domain to match source website.
-- WhatsApp click-to-chat only; no automatic sending.
-- Email send is manual: GitHub workflow requires input SEND.
-- Resend delivery/bounce/complaint events update CRM; reply-based opt-out is not automatically parsed. Manually set suppression on opt-out replies.
-- Review LGPD/legal basis and marketing compliance before sending; not legal advice. Respect site restrictions.
+- Initial daily targets are at most 20 sends and 22 new discoveries; discovery can return fewer. Search rotates through the 39 municipalities and records only candidates whose search result mentions the municipality. Search snippets and categories require verification, and city is not a verified street address or precise location.
+- Email collection currently accepts role-based addresses matching the source domain; candidates without an email can also be saved. It does not collect every personal email. A public email is not consent or a legal basis.
+- A human must review the category, contact suitability and document the legal basis in Dynamics before any marketing. The CRM fields, review process and eligibility checks are not yet implemented; no outreach may run until they are.
+- `campaign_policy.py` specifies intended limits (each healthy week: round the prior send limit up by 10%; discovery target is send limit plus 10%, rounded up). The policy is **not yet connected to a durable weekly state** and must not be used to claim automatic growth is active.
+- Agreed stop thresholds over the preceding seven days: one complaint, two hard bounces or two opt-outs; also stop when data is missing. These are policy targets, **not operational safeguards yet**. Resend's latest-event sync alone does not provide complete historical event counts, bounce type, reliable event timestamps or evidence of complete delivery. Implement persistent, authenticated event ingestion and reconciliation before enabling sending.
+- The unsubscribe endpoint requires deployment and shared `UNSUBSCRIBE_SIGNING_SECRET` and Dataverse credentials in the approval web service. It has not been validated against the live CRM. Replies requesting opt-out still require manual handling; deduplication and suppression across all matching CRM records must be verified before sending.
+- The daily email report currently shows discoveries and explicitly marks campaign metrics unknown. It is not a delivery/bounce/complaint/opt-out report.
+- `send` and `approve-send` are deliberately blocked, regardless of workflow inputs. No automatic outbound is scheduled.
+- Review LGPD, the appropriate legal basis and marketing compliance with qualified counsel before outreach. Respect site restrictions and data minimization.
 
 ## Schedule
 
-Daily lead collection/report at 09:00 São Paulo; event sync at 09:30. Send campaign manually after review.
+Daily discovery/report is scheduled at 09:00 São Paulo; the legacy event sync runs at 09:30. Sending remains disabled.
 
 ## Migration status
 
-The legacy PostgreSQL agent implementation has been removed from this project. The CRM implementation is committed and CI-validated. GitHub Actions has confirmed Entra client-credentials authentication and read access to the Dataverse Lead table. A follow-up metadata check for all 12 custom columns and a controlled create/update test record are still pending. No campaign emails have been sent.
+The existing Dataverse integration previously confirmed authentication and Lead read access. Verify all required fields and controlled create/update permissions before deploying this draft. The last delivery sync tested on 2026-12-03 returned Resend HTTP 401; sending may work independently, but event access remains unverified.

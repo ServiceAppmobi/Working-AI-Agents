@@ -1,4 +1,4 @@
-import os,base64,json,hmac,hashlib,time,re
+import os,base64,json,hmac,hashlib,time,re,uuid
 from flask import Flask,request,Response
 import requests
 
@@ -20,7 +20,7 @@ def decode_token(token):
   if int(data.get("exp",0))<int(time.time()):raise ValueError("Token expired")
   if data.get("action") not in ("approve","disapprove","test_approve","test_disapprove"):raise ValueError("Action invalid")
   ids=data.get("ids")
-  if not isinstance(ids,list) or not ids or len(ids)>10 or any(not UUID_RE.match(str(i)) for i in ids):raise ValueError("Campaign IDs invalid")
+  if not isinstance(ids,list) or not ids or len(ids)>20 or any(not UUID_RE.match(str(i)) for i in ids):raise ValueError("Campaign IDs invalid")
   return data
  except Exception as e:
   raise ValueError("Invalid or expired decision link") from e
@@ -81,3 +81,55 @@ def decide():
 @app.get("/")
 def root():
  return page("Secure campaign decision endpoint. Links in emails require a confirmation click.")
+
+def unsubscribe_id(value):
+ secret=os.environ.get("UNSUBSCRIBE_SIGNING_SECRET")
+ if not secret:raise RuntimeError("UNSUBSCRIBE_SIGNING_SECRET is not configured")
+ try:
+  lead_id,signature=value.split(".",1)
+  lead_id=str(uuid.UUID(lead_id))
+  expected=hmac.new(secret.encode(),lead_id.encode(),hashlib.sha256).hexdigest()
+  if not hmac.compare_digest(signature,expected):raise ValueError("Invalid signature")
+  return lead_id
+ except (ValueError,TypeError):
+  raise ValueError("Invalid unsubscribe link")
+
+def suppress_lead(lead_id):
+ org=os.environ["DATAVERSE_URL"].rstrip("/")
+ tenant=os.environ["DATAVERSE_TENANT_ID"]
+ client=os.environ["DATAVERSE_CLIENT_ID"]
+ secret=os.environ["DATAVERSE_CLIENT_SECRET"]
+ response=requests.post(f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
+  data={"client_id":client,"client_secret":secret,"grant_type":"client_credentials","scope":org+"/.default"},timeout=30)
+ response.raise_for_status()
+ headers={"Authorization":"Bearer "+response.json()["access_token"],"Content-Type":"application/json","If-Match":"*"}
+ prefix=os.getenv("CRM_FIELD_PREFIX","cr841_")
+ publisher=os.getenv("CRM_PUBLISHER_PREFIX","new_")
+ def field(name):
+  value=prefix+"serviceapp"+name
+  return value if value.startswith(publisher) else publisher+value
+ payload={field("suppressed"):True,field("status"):"suppressed",field("suppressionreason"):"recipient opt-out"}
+ response=requests.patch(f"{org}/api/data/v9.2/leads({lead_id})",headers=headers,json=payload,timeout=30)
+ response.raise_for_status()
+
+@app.get("/unsubscribe")
+def unsubscribe_page():
+ try:unsubscribe_id(request.args.get("token",""))
+ except ValueError:return page("Link inválido."),400
+ except RuntimeError:
+  app.logger.exception("Unsubscribe configuration error")
+  return page("Serviço indisponível. Tente novamente mais tarde."),503
+ token=request.args.get("token","")
+ form=f'<form method="post" action="/unsubscribe"><input type="hidden" name="token" value="{token}"><button type="submit">Confirmar cancelamento</button></form>'
+ return page("Confirme para não receber mais mensagens da ServiceApp.",form)
+
+@app.post("/unsubscribe")
+def unsubscribe():
+ try:
+  lead_id=unsubscribe_id(request.form.get("token",""))
+  suppress_lead(lead_id)
+ except ValueError:return page("Link inválido."),400
+ except (KeyError,RuntimeError,requests.RequestException):
+  app.logger.exception("Unsubscribe could not be recorded in CRM")
+  return page("Não foi possível registrar o cancelamento. Tente novamente mais tarde."),503
+ return page("Seu cancelamento foi registrado.")
