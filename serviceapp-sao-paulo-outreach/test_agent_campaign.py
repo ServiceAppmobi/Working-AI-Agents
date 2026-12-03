@@ -6,6 +6,13 @@ import agent_crm
 
 
 class CampaignGuardTests(unittest.TestCase):
+    def test_render_email_falls_back_when_app_secrets_are_empty(self):
+        with patch.dict("os.environ", {"LANDING_PAGE_URL": "", "APP_PLAY_URL": "", "APP_APPLE_URL": ""}):
+            body = agent_crm.render_email("A", "limpeza", "mailto:sender@example.com?subject=Remover")
+        self.assertIn("https://mobile.serviceapp.mobi", body)
+        self.assertIn("play.google.com/store/apps/details?id=pl.serviceapp", body)
+        self.assertIn("apps.apple.com/ie/app/pl-serviceapp/id1253478797", body)
+
     def test_source_url_fits_existing_crm_limit_and_keeps_original_evidence(self):
         source = "https://cleaning.example/contact?utm_source=directory&id=123#email"
         compact = agent_crm.compact_source_url(source)

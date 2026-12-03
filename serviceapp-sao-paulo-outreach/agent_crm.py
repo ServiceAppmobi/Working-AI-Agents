@@ -230,9 +230,9 @@ def unsubscribe_url(lead_id):
 
 def render_email(name,category,unsubscribe):
  return render_campaign(
-  name,category,os.getenv("LANDING_PAGE_URL","https://mobile.serviceapp.mobi"),
-  os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp"),
-  os.getenv("APP_APPLE_URL","https://apps.apple.com/ie/app/pl-serviceapp/id1253478797"),
+  name,category,os.getenv("LANDING_PAGE_URL") or "https://mobile.serviceapp.mobi",
+  os.getenv("APP_PLAY_URL") or "https://play.google.com/store/apps/details?id=pl.serviceapp",
+  os.getenv("APP_APPLE_URL") or "https://apps.apple.com/ie/app/pl-serviceapp/id1253478797",
   unsubscribe)
 
 def send_test_email():
