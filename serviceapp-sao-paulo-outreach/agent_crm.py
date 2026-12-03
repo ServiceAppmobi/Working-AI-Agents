@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ServiceApp outreach CRM-first agent."""
 import os,sys,re,html,datetime,time,json,base64,hmac,hashlib,uuid
-from urllib.parse import urlparse,quote
+from urllib.parse import urlparse,urlsplit,urlunsplit,quote
 import requests
 from municipalities import cities_for_day, mentions_city
 from campaign_template import render_campaign
@@ -60,8 +60,26 @@ def test_crm():
 def get_email(e):
  e=e.replace("'","''");return api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid,emailaddress1","$top":"1"}).get("value",[])
 def get_source(url):
- url=url.replace("'","''")
- return api("GET","/leads",params={"$filter":f"{fld('sourceurl')} eq '{url}'","$select":"leadid","$top":"1"}).get("value",[])
+ compact=compact_source_url(url)
+ if not compact:return []
+ original=url.replace("'","''")
+ source_filter=f"{fld('sourceurl')} eq '{original}'" if len(url)<=100 else ""
+ evidence=("Original source URL: "+url).replace("'","''")
+ description_filter=f"contains(description,'{evidence}')"
+ filters=[value for value in (source_filter,description_filter) if value]
+ rows=api("GET","/leads",params={
+  "$filter":" or ".join(filters),
+  "$select":"leadid,description,"+fld("sourceurl"),
+  "$top":"100",
+ }).get("value",[])
+ marker="Original source URL: "
+ for row in rows:
+  description=row.get("description") or ""
+  if marker in description:
+   if description.split(marker,1)[1].splitlines()[0]==url:return [row]
+  elif row.get(fld("sourceurl"))==url:
+   return [row]
+ return []
 def leads_today(status=None):
  filt=f"{fld('discoveredat')} eq '{TODAY}'"
  if status:filt+=f" and {fld('status')} eq '{status}'"
@@ -76,6 +94,11 @@ def attempts_today():
  filt=f"{fld('lastsentat')} ge '{start.isoformat()}' and {fld('lastsentat')} lt '{end.isoformat()}'"
  return len(api("GET","/leads",params={"$filter":filt,"$select":"leadid","$top":str(MAX_SEND)}).get("value",[]))
 def update(id,p):api("PATCH",f"/leads({id})",p)
+def compact_source_url(url):
+ parts=urlsplit(url)
+ if parts.scheme not in ("http","https") or not parts.hostname or parts.username or parts.password:return ""
+ compact=urlunsplit((parts.scheme,parts.netloc,parts.path,"",""))
+ return compact if len(compact)<=100 else ""
 def role_email(e):
  if not e or "@" not in e:return False
  local,domain=e.lower().split("@",1)
@@ -99,8 +122,10 @@ def parse(txt,url,title,snip):
  email=sorted(emails)[0] if emails else None
  return [{"email":email,"phone":sorted(phones)[0] if len(phones)==1 else None,"whatsapp":whats,"company":title[:100] or host[:100],"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.65}]
 def add(c):
- p={"companyname":c["company"],"emailaddress1":c["email"],"telephone1":c["phone"],"websiteurl":c["source"][:200],"subject":"ServiceApp São Paulo prospect","description":"Public business source; review before outreach."}
- p.update({fld("city"):c["city"],fld("category"):c["category"],fld("sourceurl"):c["source"],fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
+ source=compact_source_url(c["source"])
+ if not source or len(c["source"])>1800:raise ValueError("Source URL cannot be represented safely in CRM fields")
+ p={"companyname":c["company"],"emailaddress1":c["email"],"telephone1":c["phone"],"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":"Public business source; review before outreach.\nOriginal source URL: "+c["source"]}
+ p.update({fld("city"):c["city"],fld("category"):c["category"],fld("sourceurl"):source,fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p)
 def collect():
  key=os.getenv("TAVILY_API_KEY")
@@ -117,7 +142,7 @@ def collect():
   for it in items:
    if n>=limit:break
    url=it.get("url","")
-   if not url.startswith(("https://","http://")) or len(url)>200:continue
+   if not compact_source_url(url) or len(url)>1800:continue
    title=it.get("title","") or urlparse(url).netloc;snip=it.get("content","")
    if not mentions_city(title+" "+snip,city):continue
    for c in parse("",url,title,snip):
