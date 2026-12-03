@@ -106,6 +106,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("1 new / 2 total", send.call_args.args[1])
         self.assertIn("Old", send.call_args.args[2])
         self.assertIn("This report needs no hosting", send.call_args.args[2])
+        self.assertIn("Current daily limits: 20 sends / 22 complete contacts", send.call_args.args[2])
         attachment = send.call_args.kwargs["attachments"][0]
         self.assertEqual(attachment["filename"], f"serviceapp-campaign-{agent_crm.TODAY}.html")
         self.assertEqual(base64.b64decode(attachment["content"]).decode(), send.call_args.args[2])

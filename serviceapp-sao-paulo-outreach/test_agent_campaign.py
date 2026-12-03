@@ -24,7 +24,7 @@ class CampaignGuardTests(unittest.TestCase):
     def test_new_contact_keeps_original_source_in_description(self, api):
         source = "https://cleaning.example/contact?utm_source=directory"
         agent_crm.add({
-            "company": "Cleaning Co", "email": "", "phone": None, "city": "Guarulhos",
+            "company": "Cleaning Co", "email": "comercial@cleaning.example", "phone": "11912345678", "city": "Guarulhos",
             "category": "limpeza", "source": source, "whatsapp": False, "confidence": 0.65,
         })
         payload = api.call_args.args[2]
@@ -32,6 +32,14 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertLessEqual(len(payload[agent_crm.fld("sourceurl")]), 100)
         self.assertEqual(payload["description"].split("Original source URL: ", 1)[1], source)
         self.assertEqual(payload["websiteurl"], "https://cleaning.example/contact")
+
+    def test_new_contact_without_any_required_field_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "name, email, and phone"):
+            agent_crm.add({
+                "company": "Cleaning Co", "email": "comercial@cleaning.example", "phone": None,
+                "city": "Guarulhos", "category": "limpeza", "source": "https://cleaning.example",
+                "whatsapp": False, "confidence": 0.65,
+            })
 
     @patch.object(agent_crm, "api")
     def test_source_dedup_keeps_query_pages_distinct_and_finds_legacy_rows(self, api):
@@ -57,45 +65,89 @@ class CampaignGuardTests(unittest.TestCase):
         ]}
         self.assertEqual(agent_crm.get_source(legacy)[0]["leadid"], "legacy")
 
-    def test_public_candidate_does_not_imply_marketing_approval(self):
+    def test_candidate_requires_name_phone_and_business_email(self):
+        candidates = agent_crm.parse(
+            "", "https://directory.example", "Empresa de limpeza em Guarulhos",
+            "Serviços de limpeza em Guarulhos, telefone (11) 91234-5678, comercial@cleaning.example",
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["email"], "comercial@cleaning.example")
+        self.assertEqual(candidates[0]["phone"], "11912345678")
+        self.assertEqual(candidates[0]["category"], "limpeza")
+
+    def test_candidate_without_phone_or_email_is_not_added(self):
         candidates = agent_crm.parse(
             "", "https://cleaning.example", "Empresa de limpeza em Guarulhos",
             "Serviços de limpeza em Guarulhos",
         )
-        self.assertEqual(len(candidates), 1)
-        self.assertIsNone(candidates[0]["email"])
-        self.assertEqual(candidates[0]["category"], "limpeza")
+        self.assertEqual(candidates, [])
+
+    @patch.object(agent_crm, "add")
+    @patch.object(agent_crm, "get_email", return_value=[])
+    @patch.object(agent_crm, "get_source", return_value=[])
+    @patch.object(agent_crm, "leads_today", return_value=[])
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "cities_for_day", return_value=["Guarulhos"])
+    @patch.object(agent_crm.requests, "post")
+    def test_collection_counts_only_contacts_with_all_required_fields(
+        self, post, cities, limits, today, source, email, add
+    ):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"results": [
+            {"url": "https://directory.example/incomplete", "title": "Empresa A Guarulhos",
+             "content": "Serviços em Guarulhos, comercial@empresa.example"},
+            {"url": "https://directory.example/complete", "title": "Empresa B Guarulhos",
+             "content": "Serviços em Guarulhos",
+             "raw_content": "telefone (11) 91234-5678, comercial@empresa.example"},
+        ]}
+        post.return_value = response
+        with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}):
+            agent_crm.collect()
+        add.assert_called_once()
+        self.assertTrue(post.call_args.kwargs["json"]["include_raw_content"])
+        self.assertEqual(add.call_args.args[0]["company"], "Empresa B Guarulhos")
+        self.assertEqual(add.call_args.args[0]["phone"], "11912345678")
+        self.assertEqual(add.call_args.args[0]["email"], "comercial@empresa.example")
 
     @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})
     @patch.object(agent_crm, "update")
     @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "campaign_leads")
-    def test_campaign_sends_only_eligible_business_contacts(self, leads, attempts, update, send):
+    def test_campaign_sends_complete_unsuppressed_contacts_regardless_of_category(self, leads, limits, attempts, update, send):
         category = agent_crm.fld("category")
         suppressed = agent_crm.fld("suppressed")
         leads.return_value = [
-            {"leadid": "eligible", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", category: "limpeza"},
-            {"leadid": "personal", "companyname": "Person", "emailaddress1": "person@gmail.com", category: "limpeza"},
-            {"leadid": "suppressed", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", category: "limpeza", suppressed: True},
-            {"leadid": "unknown", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", category: "não verificada"},
+            {"leadid": "eligible", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", "telephone1": "11912345678", category: "limpeza"},
+            {"leadid": "personal", "companyname": "Person", "emailaddress1": "person@gmail.com", "telephone1": "11912345678", category: "limpeza"},
+            {"leadid": "suppressed", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", "telephone1": "11912345678", category: "limpeza", suppressed: True},
+            {"leadid": "unknown", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", "telephone1": "11912345678", category: "não verificada"},
+            {"leadid": "no-phone", "companyname": "No Phone Co", "emailaddress1": "info@nophone.example", category: "limpeza"},
         ]
         with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
-            self.assertEqual(agent_crm.send_campaign(), 1)
+            self.assertEqual(agent_crm.send_campaign(), 3)
         leads.assert_called_once_with("new")
-        attempts.assert_called_once_with()
-        send.assert_called_once()
-        self.assertEqual(send.call_args.args[0], "comercial@cleaning.example")
-        self.assertEqual(send.call_args.kwargs["headers_extra"]["List-Unsubscribe"], "<mailto:sender@example.com?subject=Remover%20meu%20email>")
-        self.assertEqual(update.call_count, 2)
+        limits.assert_called_once_with()
+        attempts.assert_called_once_with(20)
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(
+            {call.args[0] for call in send.call_args_list},
+            {"comercial@cleaning.example", "person@gmail.com", "contact@unknown.example"},
+        )
+        self.assertEqual(send.call_args_list[0].kwargs["headers_extra"]["List-Unsubscribe"], "<mailto:sender@example.com?subject=Remover%20meu%20email>")
+        self.assertEqual(update.call_count, 6)
         self.assertEqual(update.call_args_list[-1].args[1][agent_crm.fld("status")], "sent")
 
     @patch.object(agent_crm, "resend")
     @patch.object(agent_crm, "attempts_today", return_value=agent_crm.MAX_SEND)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "campaign_leads")
-    def test_campaign_respects_daily_send_cap(self, leads, attempts, send):
+    def test_campaign_respects_daily_send_cap(self, leads, limits, attempts, send):
         with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "sender@example.com"}):
             self.assertEqual(agent_crm.send_campaign(), 0)
         leads.assert_not_called()
+        limits.assert_called_once_with()
         send.assert_not_called()
 
     @patch.object(agent_crm.requests, "get")
