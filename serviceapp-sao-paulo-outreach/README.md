@@ -1,6 +1,6 @@
 # ServiceApp São Paulo Outreach Agent
 
-Daily discovery for ServiceApp Email Campaign in the 39 municipalities of the Região Metropolitana de São Paulo. Dynamics 365 Dataverse is the system of record. This version is a **draft**: campaign sending and automatic growth are disabled until the safety prerequisites below are implemented and verified.
+Daily discovery for ServiceApp Email Campaign in the 39 municipalities of the Região Metropolitana de São Paulo. Dynamics 365 Dataverse is the system of record. The scheduled workflow collects leads, sends eligible campaign emails, and emails a private report to the owner.
 
 ## CRM storage
 
@@ -35,21 +35,20 @@ Required:
 
 Entra app must be configured for client-credentials access, created as a Dataverse application user, and assigned a security role permitting Lead create/read/update. Custom columns must exist before running; the agent does not create schema columns automatically.
 
-## Campaign safety and current limitations
+## Campaign behavior and current limitations
 
-- Initial daily targets are at most 20 sends and 22 new discoveries; discovery can return fewer. Search rotates through the 39 municipalities and records only candidates whose search result mentions the municipality. Search snippets and categories require verification, and city is not a verified street address or precise location.
-- Email collection currently accepts role-based addresses matching the source domain; candidates without an email can also be saved. It does not collect every personal email. A public email is not consent or a legal basis.
-- A human must review the category, contact suitability and document the legal basis in Dynamics before any marketing. The CRM fields, review process and eligibility checks are not yet implemented; no outreach may run until they are.
-- `campaign_policy.py` specifies intended limits (each healthy week: round the prior send limit up by 10%; discovery target is send limit plus 10%, rounded up). The policy is **not yet connected to a durable weekly state** and must not be used to claim automatic growth is active.
-- Agreed stop thresholds over the preceding seven days: one complaint, two hard bounces or two opt-outs; also stop when data is missing. These are policy targets, **not operational safeguards yet**. Resend's latest-event sync alone does not provide complete historical event counts, bounce type, reliable event timestamps or evidence of complete delivery. Implement persistent, authenticated event ingestion and reconciliation before enabling sending.
-- The unsubscribe endpoint requires deployment and shared `UNSUBSCRIBE_SIGNING_SECRET` and Dataverse credentials in the approval web service. It has not been validated against the live CRM. Replies requesting opt-out still require manual handling; deduplication and suppression across all matching CRM records must be verified before sending.
+- The initial daily limits are at most 20 sends and 22 new discoveries; discovery can return fewer. Search rotates through the 39 municipalities and records only candidates whose search result mentions the municipality. Search snippets and categories require verification, and city is not a verified street address or precise location.
+- Email collection currently accepts role-based addresses matching the source domain; candidates without an email can also be saved. It does not collect every personal email.
+- The daily workflow sends to CRM contacts in `new` status with an unsuppressed flag, a role-based address on a business domain, and a recognized service category. It sends at most 20 per São Paulo day, records the Resend message ID and status in Dynamics, and uses a stable idempotency key per contact. The manual send workflow can restrict sends to explicit CRM IDs.
+- The email includes a `mailto:` unsubscribe link and header; incoming requests must currently be handled manually and the matching contact marked suppressed in Dynamics. The signed unsubscribe endpoint is not wired into this campaign.
+- `campaign_policy.py` specifies intended limits (each healthy week: round the prior send limit up by 10%; discovery target is send limit plus 10%, rounded up). The policy is not connected to durable weekly state, so automatic growth is not active.
+- Resend's latest-event sync alone does not provide complete historical event counts, bounce type, reliable event timestamps or evidence of complete delivery. A `sent` status means the provider accepted the send request; it does not prove delivery.
 - The daily email report shows today's new CRM contacts, all-time campaign totals, the full campaign contact list, recorded sends and the last delivery status stored in Dynamics. Missing delivery information is marked unknown, not zero. This is not a complete bounce/complaint/opt-out event report.
-- `send` and `approve-send` are deliberately blocked, regardless of workflow inputs. No automatic outbound is scheduled.
-- Review LGPD, the appropriate legal basis and marketing compliance with qualified counsel before outreach. Respect site restrictions and data minimization.
+- Search results and contact categories are not independently verified. Respect site restrictions and data minimization.
 
 ## Schedule
 
-Daily discovery/report is scheduled at 09:00 São Paulo; the legacy event sync runs at 09:30. Sending remains disabled.
+Daily discovery, sending and owner report are scheduled at 09:00 São Paulo; the legacy event sync runs at 09:30.
 
 ## Hosting-free email dashboard and complete owner report
 
@@ -61,7 +60,7 @@ The report includes names, emails, phones, cities, categories, discovery dates, 
 
 "View email in Resend" opens the recorded message in the Resend dashboard and requires your Resend login and access to the sending team. The message ID is also displayed for lookup. The report does not reconstruct, fetch or verify the stored message, and a message may no longer be available in Resend. Contacts without a message ID have no email-view link; an attempted-send timestamp alone is not proof of sending.
 
-The full report is sent only to `ADMIN_EMAIL`, both in the email body and as a self-contained `.html` attachment that can be saved and opened locally if the mailbox clips long emails. It contains contact data, so use an authorized private mailbox. To send a report without repeating discovery or writing CRM records, manually run `serviceapp-sp-collect.yml` with `report_only=true`, or run `python serviceapp-sao-paulo-outreach/agent_crm.py propose` with the report environment configured. No prospect messages are sent.
+The full report is sent only to `ADMIN_EMAIL`, both in the email body and as a self-contained `.html` attachment that can be saved and opened locally if the mailbox clips long emails. It contains contact data, so use an authorized private mailbox. To send a report without repeating discovery or sending prospect emails, manually run `serviceapp-sp-collect.yml` with `report_only=true`, or run `python serviceapp-sao-paulo-outreach/agent_crm.py propose` with the report environment configured.
 
 The report does not call any endpoint in `approval-web` and needs neither `APPROVAL_BASE_URL` nor `APPROVAL_SIGNING_SECRET`. This does not disable or remove an existing Render deployment or other agents that may still use it.
 

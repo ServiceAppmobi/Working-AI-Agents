@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       campaign_ids:
-        description: Comma-separated CRM lead IDs approved by owner
+        description: Comma-separated CRM lead IDs to send
         required: true
         type: string
 permissions:
@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
-      - name: Send only today's proposed campaign
+      - name: Send selected eligible CRM contacts
         env:
           DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
           DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
@@ -36,6 +36,7 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          LANDING_PAGE_URL: ${{ secrets.LANDING_PAGE_URL }}
           APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
           APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
         run: python serviceapp-sao-paulo-outreach/agent_crm.py approve-send "${{ inputs.campaign_ids }}"

@@ -164,7 +164,7 @@ def render_campaign_report(contacts, field, day):
         f'<strong>Total campaign contacts: {stats["total"]}</strong> | '
         f'With email: {stats["with_email"]}</p>'
         f'<p>Recorded sent today: {stats["sent_today"]} | Recorded sent total: {stats["sent_total"]}</p>'
-        '<p>Contact collection only; prospect sending remains disabled. Counts include only this campaign. '
+        '<p>This report covers contact collection and campaign sending. Counts include only this campaign. '
         'CRM send records are not proof of delivery. Blank or unavailable delivery information means unknown, '
         'not zero bounces or complaints. A send timestamp alone does not confirm a send. '
         'New today counts contacts saved in CRM today, not raw search results or additions in the last run.</p>'
