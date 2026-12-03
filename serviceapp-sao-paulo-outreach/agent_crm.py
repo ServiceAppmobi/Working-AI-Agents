@@ -110,7 +110,10 @@ def collect():
  for index,city in enumerate(cities):
   if n>=limit:break
   q=QUERIES[(datetime.date.fromisoformat(TODAY).toordinal()+index)%len(QUERIES)].replace("São Paulo",city)
-  r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10},timeout=30);r.raise_for_status();items=r.json().get("results",[])
+  try:
+   r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10},timeout=30);r.raise_for_status();items=r.json().get("results",[])
+  except requests.RequestException as e:
+   print("Search failure:",str(e)[:150]);continue
   for it in items:
    if n>=limit:break
    url=it.get("url","")
