@@ -166,7 +166,7 @@ def propose():
        "<table><tr><th>Nome</th><th>Cidade</th><th>Categoria</th><th>Email</th></tr>"+"".join(items)+"</table>")
  resend(os.getenv("ADMIN_EMAIL"),f"ServiceApp SP: relatório diário {TODAY}",body,
         "A campanha está bloqueada. Verifique o relatório HTML para detalhes.",
-        idempotency_key="serviceapp-daily-report-"+TODAY)
+        idempotency_key="serviceapp-daily-report-"+TODAY+"-"+hashlib.sha256(body.encode("utf-8")).hexdigest()[:32])
  print("Daily discovery report sent; campaign sending remains blocked.")
 def approve_campaign(ids):
  candidates=campaign_leads("proposed")
