@@ -62,22 +62,21 @@ def get_email(e):
 def get_source(url):
  compact=compact_source_url(url)
  if not compact:return []
- values={}
- for source in dict.fromkeys((compact,url) if len(url)<=100 else (compact,)):
-  safe=source.replace("'","''")
-  rows=api("GET","/leads",params={
-   "$filter":f"{fld('sourceurl')} eq '{safe}'",
-   "$select":"leadid,description,"+fld("sourceurl"),
-   "$top":"100",
-  }).get("value",[])
-  for row in rows:
-   values[row["leadid"]]=row
- for row in values.values():
-  evidence=row.get("description") or ""
-  marker="Original source URL: "
-  if marker in evidence:
-   original=evidence.split(marker,1)[1].splitlines()[0]
-   if original==url:return [row]
+ original=url.replace("'","''")
+ source_filter=f"{fld('sourceurl')} eq '{original}'" if len(url)<=100 else ""
+ evidence=("Original source URL: "+original).replace("'","''")
+ description_filter=f"contains(description,'{evidence}')"
+ filters=[value for value in (source_filter,description_filter) if value]
+ rows=api("GET","/leads",params={
+  "$filter":" or ".join(filters),
+  "$select":"leadid,description,"+fld("sourceurl"),
+  "$top":"100",
+ }).get("value",[])
+ marker="Original source URL: "
+ for row in rows:
+  description=row.get("description") or ""
+  if marker in description:
+   if description.split(marker,1)[1].splitlines()[0]==url:return [row]
   elif row.get(fld("sourceurl"))==url:
    return [row]
  return []
