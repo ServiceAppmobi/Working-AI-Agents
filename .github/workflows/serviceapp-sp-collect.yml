@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "0 12 * * *" # 09:00 Sao Paulo (UTC-3)
   workflow_dispatch:
+    inputs:
+      report_only:
+        description: "Email the full campaign report without searching or changing CRM contacts"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -20,27 +25,30 @@ jobs:
       - name: Install agent
         run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
       - name: Collect public business candidates
+        if: inputs.report_only != true
         env:
           DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
           DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
           DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
           DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
           CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
+          CRM_PUBLISHER_PREFIX: ${{ secrets.CRM_PUBLISHER_PREFIX || 'new_' }}
+          CRM_FIELD_CITY: ${{ secrets.CRM_FIELD_CITY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: python serviceapp-sao-paulo-outreach/agent_crm.py collect
-      - name: Send approval email to owner (no campaign sends)
+      - name: Email full contact report to owner (no prospect sends)
         env:
           DATAVERSE_URL: ${{ secrets.DATAVERSE_URL }}
           DATAVERSE_TENANT_ID: ${{ secrets.DATAVERSE_TENANT_ID }}
           DATAVERSE_CLIENT_ID: ${{ secrets.DATAVERSE_CLIENT_ID }}
           DATAVERSE_CLIENT_SECRET: ${{ secrets.DATAVERSE_CLIENT_SECRET }}
           CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
+          CRM_PUBLISHER_PREFIX: ${{ secrets.CRM_PUBLISHER_PREFIX || 'new_' }}
+          CRM_FIELD_CITY: ${{ secrets.CRM_FIELD_CITY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
           APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          APPROVAL_BASE_URL: ${{ secrets.APPROVAL_BASE_URL }}
-          APPROVAL_SIGNING_SECRET: ${{ secrets.APPROVAL_SIGNING_SECRET }}
         run: python serviceapp-sao-paulo-outreach/agent_crm.py propose

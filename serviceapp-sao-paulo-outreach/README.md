@@ -43,13 +43,27 @@ Entra app must be configured for client-credentials access, created as a Dataver
 - `campaign_policy.py` specifies intended limits (each healthy week: round the prior send limit up by 10%; discovery target is send limit plus 10%, rounded up). The policy is **not yet connected to a durable weekly state** and must not be used to claim automatic growth is active.
 - Agreed stop thresholds over the preceding seven days: one complaint, two hard bounces or two opt-outs; also stop when data is missing. These are policy targets, **not operational safeguards yet**. Resend's latest-event sync alone does not provide complete historical event counts, bounce type, reliable event timestamps or evidence of complete delivery. Implement persistent, authenticated event ingestion and reconciliation before enabling sending.
 - The unsubscribe endpoint requires deployment and shared `UNSUBSCRIBE_SIGNING_SECRET` and Dataverse credentials in the approval web service. It has not been validated against the live CRM. Replies requesting opt-out still require manual handling; deduplication and suppression across all matching CRM records must be verified before sending.
-- The daily email report currently shows discoveries and explicitly marks campaign metrics unknown. It is not a delivery/bounce/complaint/opt-out report.
+- The daily email report shows today's new CRM contacts, all-time campaign totals, the full campaign contact list, recorded sends and the last delivery status stored in Dynamics. Missing delivery information is marked unknown, not zero. This is not a complete bounce/complaint/opt-out event report.
 - `send` and `approve-send` are deliberately blocked, regardless of workflow inputs. No automatic outbound is scheduled.
 - Review LGPD, the appropriate legal basis and marketing compliance with qualified counsel before outreach. Respect site restrictions and data minimization.
 
 ## Schedule
 
 Daily discovery/report is scheduled at 09:00 São Paulo; the legacy event sync runs at 09:30. Sending remains disabled.
+
+## Hosting-free email dashboard and complete owner report
+
+The owner's daily HTML email is the dashboard. It runs in the existing GitHub Actions workflow and requires no Render service, web server, dashboard password or additional hosting subscription. Existing search, email and GitHub Actions usage may still be billable under their respective plans. No public page or repository artifact contains the contact list.
+
+The report uses a campaign-filtered, paginated Dynamics query. Counts include only Lead records with subject `ServiceApp São Paulo prospect`. "New today" means discovered/saved today according to the CRM discovery date, not raw search hits or contacts added during the most recent workflow run. Totals include all pages, not only the first 100 contacts.
+
+The report includes names, emails, phones, cities, categories, discovery dates, CRM send status/timestamps, last stored delivery status, public source links and links to inspect actual sent messages when a Resend ID is recorded. "Recorded sent" is based on a recorded Resend message ID or CRM status `sent`, not verified delivery; timestamps alone do not count as sent. Provider status shown in the contact list can be stale.
+
+"View email in Resend" opens the recorded message in the Resend dashboard and requires your Resend login and access to the sending team. The message ID is also displayed for lookup. The report does not reconstruct, fetch or verify the stored message, and a message may no longer be available in Resend. Contacts without a message ID have no email-view link; an attempted-send timestamp alone is not proof of sending.
+
+The full report is sent only to `ADMIN_EMAIL`, both in the email body and as a self-contained `.html` attachment that can be saved and opened locally if the mailbox clips long emails. It contains contact data, so use an authorized private mailbox. To send a report without repeating discovery or writing CRM records, manually run `serviceapp-sp-collect.yml` with `report_only=true`, or run `python serviceapp-sao-paulo-outreach/agent_crm.py propose` with the report environment configured. No prospect messages are sent.
+
+The report does not call any endpoint in `approval-web` and needs neither `APPROVAL_BASE_URL` nor `APPROVAL_SIGNING_SECRET`. This does not disable or remove an existing Render deployment or other agents that may still use it.
 
 ## Migration status
 
