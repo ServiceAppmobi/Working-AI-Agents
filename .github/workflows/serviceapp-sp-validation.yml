@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - "serviceapp-sao-paulo-outreach/**"
+      - "approval-web/**"
       - ".github/workflows/serviceapp-sp-*.yml"
   workflow_dispatch:
 permissions:
@@ -18,6 +19,10 @@ jobs:
       - name: Syntax check
         run: python -m py_compile serviceapp-sao-paulo-outreach/agent_crm.py
       - name: Install dependencies
-        run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt
+        run: pip install -r serviceapp-sao-paulo-outreach/requirements.txt -r approval-web/requirements.txt
       - name: Check CLI entry point
         run: python serviceapp-sao-paulo-outreach/agent_crm.py
+      - name: Test campaign and unsubscribe
+        run: |
+          python -m unittest discover -s serviceapp-sao-paulo-outreach -p 'test_*.py'
+          python -m unittest discover -s approval-web -p 'test_*.py'
