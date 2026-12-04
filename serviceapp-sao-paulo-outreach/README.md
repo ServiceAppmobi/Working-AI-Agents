@@ -62,7 +62,7 @@ The report includes names, emails, phones, cities, categories, discovery dates, 
 
 The full report is sent only to `ADMIN_EMAIL`, both in the email body and as a self-contained `.html` attachment that can be saved and opened locally if the mailbox clips long emails. It contains contact data, so use an authorized private mailbox. To send a report without repeating discovery or sending prospect emails, manually run `serviceapp-sp-collect.yml` with `report_only=true`, or run `python serviceapp-sao-paulo-outreach/agent_crm.py propose` with the report environment configured.
 
-The report does not call any endpoint in `approval-web` and needs neither `APPROVAL_BASE_URL` nor `APPROVAL_SIGNING_SECRET`. This does not disable or remove an existing Render deployment or other agents that may still use it.
+The report and campaign preview do not need a web server or `APPROVAL_BASE_URL`. Approval buttons and the hosted unsubscribe endpoint have been retired. Handle mailto unsubscribe requests manually and mark the corresponding CRM contacts suppressed. Stopping an existing Render service is a separate manual step; previously issued hosted links will stop working when that service is shut down.
 
 ## Migration status
 

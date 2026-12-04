@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ServiceApp outreach CRM-first agent."""
-import os,sys,re,html,datetime,time,json,base64,hmac,hashlib,uuid
+import os,sys,re,datetime,base64,hashlib
 from email.utils import parseaddr
 from urllib.parse import urlparse,urlsplit,urlunsplit,quote
 import requests
@@ -180,27 +180,6 @@ def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_
  headers={"Authorization":"Bearer "+key}
  if idempotency_key:headers["Idempotency-Key"]=idempotency_key
  r=requests.post(RESEND+"/emails",headers=headers,json=d,timeout=30);r.raise_for_status();return r.json()
-def approval_token(ids,action):
- secret=os.getenv("APPROVAL_SIGNING_SECRET")
- if not secret:raise RuntimeError("APPROVAL_SIGNING_SECRET missing")
- payload={"ids":sorted(ids),"action":action,"exp":int(time.time())+72*3600}
- raw=json.dumps(payload,separators=(",",":"),sort_keys=True).encode()
- encoded=base64.urlsafe_b64encode(raw).decode().rstrip("=")
- sig=hmac.new(secret.encode(),encoded.encode(),hashlib.sha256).hexdigest()
- return encoded+"."+sig
-def report(rows,approve,disapprove):
- play=os.getenv("APP_PLAY_URL","https://play.google.com/store/apps/details?id=pl.serviceapp");apple=os.getenv("APP_APPLE_URL","https://apps.apple.com/ie/app/pl-serviceapp/id1253478797");tab=[]
- for i,r in enumerate(rows,1):
-  wa=""
-  if r.get("telephone1") and r.get(fld("whatsapppublic")):
-   digits=re.sub("\\D","",r["telephone1"]);msg=f"Olá, o ServiceApp conecta prestadores a clientes, sem mensalidade/comissão. App: {play}";wa=f'<a href="https://wa.me/55{digits}?text={quote(msg)}">WhatsApp draft</a>'
-  src=r.get(fld("sourceurl")) or r.get("websiteurl") or ""
-  tab.append(f'<tr><td>{i}</td><td>{html.escape(r.get("companyname") or "")}</td><td>{html.escape(r.get("emailaddress1") or "")}</td><td><a href="{html.escape(src)}">Source</a> {wa}</td></tr>')
- admin_email=html.escape(os.getenv("ADMIN_EMAIL",""),quote=True)
- disapprove=disapprove
- approve_button=f'<a href="{html.escape(approve,quote=True)}" style="display:inline-block;background:#1677FF;color:#FFFFFF;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;border-radius:6px;margin:6px;">Approve</a>'
- disapprove_button=f'<a href="{disapprove}" style="display:inline-block;background:#FFFFFF;color:#1677FF;border:2px solid #1677FF;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:12px 26px;border-radius:6px;margin:6px;">Disapprove</a>'
- return f'<h1>ServiceApp São Paulo leads from CRM</h1><p>{TODAY}: {len(rows)} for review</p><table border="1" cellpadding="8"><tr><th>#</th><th>Company</th><th>Email</th><th>Source/WhatsApp</th></tr>{"".join(tab)}</table><p>App: <a href="{play}">Google Play</a> / <a href="{apple}">app link</a></p><p>No outbound sent. Review the contacts and choose:</p><div style="margin:24px 0;">{approve_button}{disapprove_button}</div><p style="font-size:12px;color:#666;">Buttons open a secure confirmation page. The decision is only applied after the owner confirms.</p>'
 def propose():
  rows=campaign_contacts(api,fld,base())
  send_limit,discovery_limit,healthy=campaign_limits(rows)
@@ -237,13 +216,10 @@ def reject_campaign(ids):
    update(r["leadid"],{fld("status"):"rejected"})
    rejected+=1
  print(f"Campaign rejected in CRM: {rejected}")
-def unsubscribe_url(lead_id):
- secret=os.getenv("UNSUBSCRIBE_SIGNING_SECRET")
- base_url=os.getenv("APPROVAL_BASE_URL","").rstrip("/")
- if not secret or not base_url:raise RuntimeError("UNSUBSCRIBE_SIGNING_SECRET and APPROVAL_BASE_URL are required")
- lead_id=str(uuid.UUID(lead_id))
- signature=hmac.new(secret.encode(),lead_id.encode(),hashlib.sha256).hexdigest()
- return base_url+"/unsubscribe?token="+lead_id+"."+signature
+def unsubscribe_url():
+ sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1]
+ if not EMAIL.fullmatch(sender_email):raise RuntimeError("EMAIL_FROM must contain a valid mailbox")
+ return "mailto:"+sender_email+"?subject="+quote("Remover meu email")
 
 def render_email(name,category,unsubscribe):
  return render_campaign(
@@ -253,13 +229,12 @@ def render_email(name,category,unsubscribe):
   unsubscribe)
 
 def send_test_email():
- preview_url=os.getenv("APPROVAL_BASE_URL","").rstrip("/")+"/unsubscribe?token=preview"
+ preview_url=unsubscribe_url()
  resend(os.getenv("ADMIN_EMAIL"),"ServiceApp — teste do novo email",render_email("Teste","limpeza",preview_url),"Email de teste do template ServiceApp. Nenhuma mensagem foi enviada a prestadores.")
  print("Test email sent only to ADMIN_EMAIL; no prospect emails sent.")
 def send_campaign(ids=None):
  if not os.getenv("RESEND_API_KEY"):raise RuntimeError("RESEND_API_KEY missing")
- sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1]
- if not EMAIL.fullmatch(sender_email):raise RuntimeError("EMAIL_FROM must contain a valid mailbox")
+ unsubscribe=unsubscribe_url()
  daily_send_limit,_,healthy=campaign_limits()
  remaining=max(0,daily_send_limit-attempts_today(daily_send_limit))
  if not remaining:
@@ -277,7 +252,6 @@ def send_campaign(ids=None):
   lead_id=row["leadid"]
   timestamp=datetime.datetime.now(TZ).isoformat()
   update(lead_id,{fld("status"):"sending",fld("lastsentat"):timestamp,fld("deliverystatus"):"sending"})
-  unsubscribe="mailto:"+sender_email+"?subject="+quote("Remover meu email")
   body=render_email(row.get("companyname") or "profissional",row[fld("category")],unsubscribe)
   try:
    response=resend(
