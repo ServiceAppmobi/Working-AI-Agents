@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Public Promedion / Dr Kamil Pietrasik patient-experience monitor with Resend email alerts."""
-import json, os, re, html, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+import json, os, re, html, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -67,8 +67,17 @@ def send_resend(items, timestamp):
     html_parts.extend(["<hr><h3>Informacja dla osób rozważających zabieg (PL)</h3><p>Przed podjęciem decyzji warto niezależnie sprawdzić relacje pacjentów dotyczące rezultatów, opieki pooperacyjnej, komplikacji, dokumentacji medycznej i obsługi reklamacji. Linki prowadzą do oryginalnych źródeł. Są to wyniki wyszukiwania; niektóre mogą zawierać osobiste relacje lub niezweryfikowane zarzuty.</p>","<h3>Information for prospective patients (EN)</h3><p>Prospective patients should independently review patient accounts about outcomes, postoperative support, complications, medical records and complaint handling. Links lead to original sources. Search results may include personal accounts or unverified allegations.</p>"])
     payload={"from":sender,"to":[TARGET_EMAIL],"subject":f"PROMEDION ALERT — {len(items)} new public review/patient results — {timestamp}","html":"".join(html_parts),"text":"\\n".join(text_parts)}
     req=urllib.request.Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
-    with urllib.request.urlopen(req,timeout=35) as response:
-        result=json.loads(response.read().decode())
+    try:
+        with urllib.request.urlopen(req,timeout=35) as response:
+            result=json.loads(response.read().decode())
+    except urllib.error.HTTPError as error:
+        response_body=error.read().decode("utf-8",errors="replace")
+        try:
+            details=json.loads(response_body)
+        except json.JSONDecodeError:
+            details={"message":response_body.strip()}
+        message=details.get("message") or details.get("error") or error.reason
+        raise RuntimeError(f"Resend API rejected the email (HTTP {error.code}): {message}") from error
     print("Resend delivered accepted response:",result.get("id","(id unavailable)"))
 
 def main():
