@@ -48,7 +48,7 @@ Entra app must be configured for client-credentials access, created as a Dataver
 
 ## Schedule
 
-Daily discovery, sending and owner report are scheduled at 09:00 São Paulo; the legacy event sync runs at 09:30.
+Daily discovery, sending and owner report are scheduled at 09:00 São Paulo; the legacy event sync runs at 09:30. A watchdog scheduled for 09:45 checks whether a full campaign has completed or is still running that day, and starts it if neither is true. Report-only runs do not count as a full campaign. Both schedules depend on GitHub Actions and may be delayed or missed; check Actions if a report does not arrive.
 
 ## Hosting-free email dashboard and complete owner report
 

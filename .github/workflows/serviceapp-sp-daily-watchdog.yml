@@ -1,0 +1,27 @@
+name: ServiceApp SP — daily campaign watchdog
+on:
+  schedule:
+    - cron: "45 12 * * *" # 09:45 São Paulo (UTC-3)
+  workflow_dispatch:
+    inputs:
+      execute:
+        description: Dispatch the campaign if missing (otherwise dry run)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: serviceapp-sp-daily-watchdog
+  cancel-in-progress: false
+jobs:
+  ensure-daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check and recover missing daily campaign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.execute != true }}
+        run: python serviceapp-sao-paulo-outreach/ensure_daily_run.py
