@@ -26,7 +26,8 @@ class CampaignGuardTests(unittest.TestCase):
         compact = agent_crm.compact_source_url(source)
         self.assertEqual(compact, "https://cleaning.example/contact")
         self.assertLessEqual(len(compact), 100)
-        self.assertEqual(agent_crm.compact_source_url("https://example.com/" + "a" * 100), "")
+        long_path = "https://example.com/" + "a" * 100
+        self.assertEqual(agent_crm.compact_source_url(long_path), "https://example.com")
 
     @patch.object(agent_crm, "api")
     def test_new_contact_keeps_original_source_in_description(self, api):
@@ -40,6 +41,19 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertLessEqual(len(payload[agent_crm.fld("sourceurl")]), 100)
         self.assertEqual(payload["description"].split("Original source URL: ", 1)[1], source)
         self.assertEqual(payload["websiteurl"], "https://cleaning.example/contact")
+
+    @patch.object(agent_crm, "api")
+    def test_new_contact_with_long_source_path_uses_origin_and_keeps_full_link(self, api):
+        source = "https://cleaning.example/" + "a" * 100 + "?utm_source=directory"
+        agent_crm.add({
+            "company": "Cleaning Co", "email": "comercial@cleaning.example", "phone": "11912345678",
+            "city": "Guarulhos", "category": "limpeza", "source": source, "whatsapp": False,
+            "confidence": 0.65,
+        })
+        payload = api.call_args.args[2]
+        self.assertEqual(payload[agent_crm.fld("sourceurl")], "https://cleaning.example")
+        self.assertEqual(payload["websiteurl"], "https://cleaning.example")
+        self.assertIn("Original source URL: " + source, payload["description"])
 
     def test_new_contact_without_any_required_field_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "name, email, and phone"):
@@ -105,7 +119,7 @@ class CampaignGuardTests(unittest.TestCase):
         response.json.return_value = {"results": [
             {"url": "https://directory.example/incomplete", "title": "Empresa A Guarulhos",
              "content": "Serviços em Guarulhos, comercial@empresa.example"},
-            {"url": "https://directory.example/complete", "title": "Empresa B Guarulhos",
+            {"url": "https://directory.example/" + "a" * 100, "title": "Empresa B Guarulhos",
              "content": "Serviços em Guarulhos",
              "raw_content": "telefone (11) 91234-5678, comercial@empresa.example"},
         ]}
@@ -116,6 +130,7 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertTrue(post.call_args.kwargs["json"]["include_raw_content"])
         self.assertEqual(add.call_args.args[0]["company"], "Empresa B Guarulhos")
         self.assertEqual(add.call_args.args[0]["phone"], "11912345678")
+        self.assertEqual(add.call_args.args[0]["source"], "https://directory.example/" + "a" * 100)
         self.assertEqual(add.call_args.args[0]["email"], "comercial@empresa.example")
 
     @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})

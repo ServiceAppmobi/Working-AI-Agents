@@ -105,7 +105,9 @@ def compact_source_url(url):
  parts=urlsplit(url)
  if parts.scheme not in ("http","https") or not parts.hostname or parts.username or parts.password:return ""
  compact=urlunsplit((parts.scheme,parts.netloc,parts.path,"",""))
- return compact if len(compact)<=100 else ""
+ if len(compact)<=100:return compact
+ origin=urlunsplit((parts.scheme,parts.netloc,"","",""))
+ return origin if len(origin)<=100 else ""
 def role_email(e):
  if not e or not EMAIL.fullmatch(e):return False
  local,domain=e.lower().split("@",1)
