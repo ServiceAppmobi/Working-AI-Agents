@@ -155,31 +155,32 @@ def collect():
  searched=failed=results=invalid_source=wrong_city=incomplete=duplicates=0
  print(f"Campaign limits: {send_limit} sends / {daily_limit} complete contacts (healthy weeks: {healthy})")
  cities=cities_for_day(datetime.date.fromisoformat(TODAY))
- for index,city in enumerate(cities):
-  if n>=limit:break
-  q=QUERIES[(datetime.date.fromisoformat(TODAY).toordinal()+index)%len(QUERIES)].replace("São Paulo",city)
-  try:
-   r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10,"include_raw_content":True},timeout=60);r.raise_for_status();items=r.json().get("results",[]);searched+=1
-  except requests.RequestException as e:
-   failed+=1;print("Search failure:",str(e)[:150]);continue
-  for it in items:
+ for query_offset in (0,5):
+  for index,city in enumerate(cities):
    if n>=limit:break
-   results+=1
-   url=it.get("url","")
-   if not compact_source_url(url) or len(url)>1800:
-    invalid_source+=1;continue
-   title=it.get("title","") or "";snip=it.get("content","")
-   raw=it.get("raw_content","") or ""
-   if not mentions_city(title+" "+snip+" "+raw,city):
-    wrong_city+=1;continue
-   candidates=parse(raw,url,title,snip)
-   if not candidates:incomplete+=1
-   for c in candidates:
-    if get_source(url) or (c["email"] and get_email(c["email"])):
-     duplicates+=1;continue
-    c["city"]=city
-    add(c);n+=1
+   q=QUERIES[(datetime.date.fromisoformat(TODAY).toordinal()+index+query_offset)%len(QUERIES)].replace("São Paulo",city)
+   try:
+    r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10,"include_raw_content":True},timeout=60);r.raise_for_status();items=r.json().get("results",[]);searched+=1
+   except requests.RequestException as e:
+    failed+=1;print("Search failure:",str(e)[:150]);continue
+   for it in items:
     if n>=limit:break
+    results+=1
+    url=it.get("url","")
+    if not compact_source_url(url) or len(url)>1800:
+     invalid_source+=1;continue
+    title=it.get("title","") or "";snip=it.get("content","")
+    raw=it.get("raw_content","") or ""
+    if not mentions_city(title+" "+snip+" "+raw,city):
+     wrong_city+=1;continue
+    candidates=parse(raw,url,title,snip)
+    if not candidates:incomplete+=1
+    for c in candidates:
+     if get_source(url) or (c["email"] and get_email(c["email"])):
+      duplicates+=1;continue
+     c["city"]=city
+     add(c);n+=1
+     if n>=limit:break
  print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}")
  print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
  if failed and not searched:raise RuntimeError("All Tavily searches failed; no results could be evaluated")

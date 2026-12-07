@@ -128,7 +128,9 @@ class CampaignGuardTests(unittest.TestCase):
              "content": "Serviços em Guarulhos",
              "raw_content": "telefone (11) 91234-5678, comercial@empresa.example"},
         ]}
-        post.return_value = response
+        empty_response = Mock()
+        empty_response.json.return_value = {"results": []}
+        post.side_effect = [response, empty_response]
         with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}), \
              patch("sys.stdout", new_callable=StringIO) as output:
             agent_crm.collect()
@@ -140,6 +142,36 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(add.call_args.args[0]["phone"], "11912345678")
         self.assertEqual(add.call_args.args[0]["source"], "https://directory.example/" + "a" * 100)
         self.assertEqual(add.call_args.args[0]["email"], "comercial@empresa.example")
+
+    @patch.object(agent_crm, "add")
+    @patch.object(agent_crm, "get_email", return_value=[])
+    @patch.object(agent_crm, "get_source", return_value=[])
+    @patch.object(agent_crm, "leads_today")
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "cities_for_day", return_value=["Guarulhos"])
+    @patch.object(agent_crm.requests, "post")
+    def test_second_pass_uses_a_different_query_and_stops_at_target(
+        self, post, cities, limits, today, source, email, add
+    ):
+        today.return_value = [
+            {"companyname": "Existing", "emailaddress1": "existing@example.com", "telephone1": "11912345678"}
+        ] * 21
+        first = Mock()
+        first.json.return_value = {"results": []}
+        second = Mock()
+        second.json.return_value = {"results": [
+            {"url": "https://cleaning.example", "title": "Empresa de limpeza em Guarulhos",
+             "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@cleaning.example"},
+            {"url": "https://second.example", "title": "Empresa de limpeza em Guarulhos",
+             "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@second.example"},
+        ]}
+        post.side_effect = [first, second]
+        with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}):
+            agent_crm.collect()
+        self.assertEqual(post.call_count, 2)
+        self.assertNotEqual(post.call_args_list[0].kwargs["json"]["query"],
+                            post.call_args_list[1].kwargs["json"]["query"])
+        add.assert_called_once()
 
     @patch.object(agent_crm, "leads_today", return_value=[])
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
