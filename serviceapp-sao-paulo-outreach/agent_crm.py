@@ -102,8 +102,10 @@ def attempts_today(limit=MAX_SEND):
  return len(api("GET","/leads",params={"$filter":filt,"$select":"leadid","$top":str(limit)}).get("value",[]))
 def update(id,p):api("PATCH",f"/leads({id})",p)
 def compact_source_url(url):
- parts=urlsplit(url)
- if parts.scheme not in ("http","https") or not parts.hostname or parts.username or parts.password:return ""
+ try:
+  parts=urlsplit(url)
+  if parts.scheme not in ("http","https") or not parts.hostname or parts.username or parts.password:return ""
+ except (TypeError,ValueError):return ""
  compact=urlunsplit((parts.scheme,parts.netloc,parts.path,"",""))
  if len(compact)<=100:return compact
  origin=urlunsplit((parts.scheme,parts.netloc,"","",""))
@@ -150,28 +152,37 @@ def collect():
  send_limit,daily_limit,healthy=campaign_limits()
  already_complete=sum(complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1")) for r in leads_today())
  limit=max(0,daily_limit-already_complete);n=0
+ searched=failed=results=invalid_source=wrong_city=incomplete=duplicates=0
  print(f"Campaign limits: {send_limit} sends / {daily_limit} complete contacts (healthy weeks: {healthy})")
  cities=cities_for_day(datetime.date.fromisoformat(TODAY))
  for index,city in enumerate(cities):
   if n>=limit:break
   q=QUERIES[(datetime.date.fromisoformat(TODAY).toordinal()+index)%len(QUERIES)].replace("São Paulo",city)
   try:
-   r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10,"include_raw_content":True},timeout=60);r.raise_for_status();items=r.json().get("results",[])
+   r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10,"include_raw_content":True},timeout=60);r.raise_for_status();items=r.json().get("results",[]);searched+=1
   except requests.RequestException as e:
-   print("Search failure:",str(e)[:150]);continue
+   failed+=1;print("Search failure:",str(e)[:150]);continue
   for it in items:
    if n>=limit:break
+   results+=1
    url=it.get("url","")
-   if not compact_source_url(url) or len(url)>1800:continue
+   if not compact_source_url(url) or len(url)>1800:
+    invalid_source+=1;continue
    title=it.get("title","") or "";snip=it.get("content","")
    raw=it.get("raw_content","") or ""
-   if not mentions_city(title+" "+snip+" "+raw,city):continue
-   for c in parse(raw,url,title,snip):
-    if get_source(url) or (c["email"] and get_email(c["email"])):continue
+   if not mentions_city(title+" "+snip+" "+raw,city):
+    wrong_city+=1;continue
+   candidates=parse(raw,url,title,snip)
+   if not candidates:incomplete+=1
+   for c in candidates:
+    if get_source(url) or (c["email"] and get_email(c["email"])):
+     duplicates+=1;continue
     c["city"]=city
     add(c);n+=1
     if n>=limit:break
- print(f"CRM leads collected: {n} complete contacts (daily target {daily_limit})")
+ print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}")
+ print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
+ if failed and not searched:raise RuntimeError("All Tavily searches failed; no results could be evaluated")
 def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None):
  key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
