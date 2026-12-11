@@ -1,0 +1,30 @@
+name: ServiceApp Landing Pages — Weekly Analytics Email
+
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Every Monday at 09:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  weekly-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install requests
+      - name: Send weekly New Relic landing pages report
+        env:
+          NEW_RELIC_EU_USER_KEY: ${{ secrets.NEW_RELIC_EU_USER_KEY }}
+          NEW_RELIC_ACCOUNT_ID: "2489208"
+          NEW_RELIC_DASHBOARD_URL: "https://one.eu.newrelic.com/dashboards/detail/MjQ4OTIwOHxWSVp8REFTSEJPQVJEfGRhOjI3Nzk0MDM"
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+        run: python landing-analytics-report/weekly_report.py
