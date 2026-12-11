@@ -158,9 +158,24 @@ def add(c):
  p={"companyname":company,"emailaddress1":email,"telephone1":phone,"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":truncate_utf16("Public business source; review before outreach.\nOriginal source URL: "+c["source"],2000)}
  p.update({fld("city"):truncate_utf16(c["city"],100),fld("category"):truncate_utf16(c["category"],100),fld("sourceurl"):source,fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p)
+def web_search(query,max_results=10):
+ from ddgs import DDGS
+ last_exc=None
+ for backend in ("yandex","duckduckgo","bing","brave","yahoo"):
+  try:
+   raw=list(DDGS().text(query,max_results=max_results,backend=backend))
+  except Exception as exc:
+   last_exc=exc;continue
+  results=[];seen=set()
+  for item in raw:
+   url=(item.get("href") or item.get("url") or "").strip()
+   if not url.startswith(("http://","https://")) or url in seen:continue
+   seen.add(url)
+   results.append({"url":url,"title":(item.get("title") or "").strip(),"content":(item.get("body") or item.get("content") or "").strip()})
+  if results:return results
+ if last_exc:raise RuntimeError(f"Free web search failed: {last_exc}")
+ return []
 def collect():
- key=os.getenv("TAVILY_API_KEY")
- if not key:raise RuntimeError("TAVILY_API_KEY missing")
  send_limit,daily_limit,healthy=campaign_limits()
  already_complete=sum(complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1")) for r in leads_today())
  limit=max(0,daily_limit-already_complete);n=0
@@ -172,8 +187,8 @@ def collect():
    if n>=limit:break
    q=QUERIES[(datetime.date.fromisoformat(TODAY).toordinal()+index+query_offset)%len(QUERIES)].replace("São Paulo",city)
    try:
-    r=requests.post("https://api.tavily.com/search",json={"api_key":key,"query":q+" "+city+" SP","search_depth":"basic","max_results":10,"include_raw_content":True},timeout=60);r.raise_for_status();items=r.json().get("results",[]);searched+=1
-   except requests.RequestException as e:
+    items=web_search(q+" "+city+" SP",max_results=10);searched+=1
+   except Exception as e:
     failed+=1;print("Search failure:",str(e)[:150]);continue
    for it in items:
     if n>=limit:break
@@ -183,6 +198,8 @@ def collect():
      invalid_source+=1;continue
     title=it.get("title","") or "";snip=it.get("content","")
     raw=it.get("raw_content","") or ""
+    if not raw:
+     raw=re.sub(r"<[^>]+>"," ",getpage(url))
     if not mentions_city(title+" "+snip+" "+raw,city):
      wrong_city+=1;continue
     candidates=parse(raw,url,title,snip)
@@ -200,7 +217,7 @@ def collect():
      if n>=limit:break
  print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}, crm_skipped={crm_skipped}")
  print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
- if failed and not searched:raise RuntimeError("All Tavily searches failed; no results could be evaluated")
+ if failed and not searched:raise RuntimeError("All web searches failed; no results could be evaluated")
 def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None):
  key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")

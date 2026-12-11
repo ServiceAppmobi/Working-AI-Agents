@@ -34,7 +34,6 @@ jobs:
           CRM_FIELD_PREFIX: ${{ secrets.CRM_FIELD_PREFIX }}
           CRM_PUBLISHER_PREFIX: ${{ secrets.CRM_PUBLISHER_PREFIX || 'new_' }}
           CRM_FIELD_CITY: ${{ secrets.CRM_FIELD_CITY }}
-          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: python serviceapp-sao-paulo-outreach/agent_crm.py collect
       - name: Send up to current daily campaign cap
         if: inputs.report_only != true

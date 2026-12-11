@@ -29,26 +29,41 @@ QUERIES = {
 }
 UA = "ServiceApp-Growth-Prospect-Research/1.0"
 
-def search(query: str, key: str) -> list[dict]:
-    payload = json.dumps({"api_key": key, "query": query, "search_depth": "basic",
-                          "max_results": 10, "include_answer": False}).encode()
-    req = Request(API, data=payload, headers={"Content-Type":"application/json","User-Agent":UA}, method="POST")
-    try:
-        with urlopen(req, timeout=35) as response:
-            data = json.loads(response.read().decode("utf-8"))
-            return data.get("results", [])
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
-        print(f"Search warning for {query!r}: {exc}", file=sys.stderr)
-        return []
+def search(query: str, max_results: int = 10) -> list[dict]:
+    from ddgs import DDGS
+
+    last_exc: Exception | None = None
+    for backend in ("yandex", "duckduckgo", "bing", "brave", "yahoo"):
+        try:
+            raw = list(DDGS().text(query, max_results=max_results, backend=backend))
+        except Exception as exc:
+            last_exc = exc
+            continue
+        results, seen = [], set()
+        for item in raw:
+            url = (item.get("href") or item.get("url") or "").strip()
+            if not url.startswith(("https://", "http://")) or url in seen:
+                continue
+            seen.add(url)
+            results.append({
+                "url": url,
+                "title": (item.get("title") or "").strip(),
+                "content": (item.get("body") or item.get("content") or "").strip(),
+            })
+        if results:
+            return results
+    if last_exc:
+        print(f"Search warning for {query!r}: {last_exc}", file=sys.stderr)
+    return []
 
 def clean_url(url: str) -> str:
     return url.split("#",1)[0].rstrip("/")
 
-def collect(key: str) -> list[dict]:
+def collect() -> list[dict]:
     rows, seen = [], set()
     for kind, queries in QUERIES.items():
         for query in queries:
-            for item in search(query + " São Paulo Brasil", key):
+            for item in search(query + " São Paulo Brasil"):
                 url = clean_url(str(item.get("url") or ""))
                 if not url.startswith(("https://","http://")) or url in seen:
                     continue
@@ -62,16 +77,9 @@ def collect(key: str) -> list[dict]:
     return rows
 
 def main() -> int:
-    key = os.getenv("TAVILY_API_KEY", "").strip()
     out = Path(os.getenv("PROSPECT_OUTPUT_DIR", "growth-prospects"))
     out.mkdir(parents=True, exist_ok=True)
-    if not key:
-        (out/"README.txt").write_text(
-            "TAVILY_API_KEY is not configured. Add it as a repository Actions secret to enable public-web research.\n",
-            encoding="utf-8")
-        print("TAVILY_API_KEY missing; wrote setup notice.")
-        return 0
-    rows = collect(key)
+    rows = collect()
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     csv_path = out/f"prospects-{stamp}.csv"
     with csv_path.open("w", newline="", encoding="utf-8-sig") as handle:

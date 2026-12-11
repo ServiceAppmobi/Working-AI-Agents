@@ -55,10 +55,23 @@ def contacts(url,snippet):
   found=sorted({e.lower() for e in EMAIL.findall(body+" "+snippet) if valid_email(e,host)})
   if found:return found[:2]
  return []
-def search(q):
- k=os.getenv("TAVILY_API_KEY")
- if not k:raise RuntimeError("TAVILY_API_KEY missing")
- r=requests.post("https://api.tavily.com/search",json={"api_key":k,"query":q,"search_depth":"basic","max_results":10},timeout=35);r.raise_for_status();return r.json().get("results",[])
+def search(q,max_results=10):
+ from ddgs import DDGS
+ last_exc=None
+ for backend in ("yandex","duckduckgo","bing","brave","yahoo"):
+  try:
+   raw=list(DDGS().text(q,max_results=max_results,backend=backend))
+  except Exception as exc:
+   last_exc=exc;continue
+  results=[];seen=set()
+  for item in raw:
+   url=(item.get("href") or item.get("url") or "").strip()
+   if not url.startswith(("http://","https://")) or url in seen:continue
+   seen.add(url)
+   results.append({"url":url,"title":(item.get("title") or "").strip(),"content":(item.get("body") or item.get("content") or "").strip()})
+  if results:return results
+ if last_exc:raise RuntimeError(f"Free web search failed: {last_exc}")
+ return []
 def truncate_utf16(value,max_units):
  text=(value or "").strip()
  if len(text.encode("utf-16-le"))//2<=max_units:return text

@@ -107,80 +107,74 @@ class CampaignGuardTests(unittest.TestCase):
         )
         self.assertEqual(candidates, [])
 
+    @patch.object(agent_crm, "getpage", return_value="")
     @patch.object(agent_crm, "add")
     @patch.object(agent_crm, "get_email", return_value=[])
     @patch.object(agent_crm, "get_source", return_value=[])
     @patch.object(agent_crm, "leads_today", return_value=[])
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "cities_for_day", return_value=["Guarulhos"])
-    @patch.object(agent_crm.requests, "post")
+    @patch.object(agent_crm, "web_search")
     def test_collection_counts_only_contacts_with_all_required_fields(
-        self, post, cities, limits, today, source, email, add
+        self, search, cities, limits, today, source, email, add, getpage
     ):
-        response = Mock()
-        response.raise_for_status.return_value = None
-        response.json.return_value = {"results": [
-            {"url": "https://[invalid", "title": "Empresa inválida Guarulhos",
-             "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@example.com"},
-            {"url": "https://directory.example/incomplete", "title": "Empresa A Guarulhos",
-             "content": "Serviços em Guarulhos, comercial@empresa.example"},
-            {"url": "https://directory.example/" + "a" * 100, "title": "Empresa B Guarulhos",
-             "content": "Serviços em Guarulhos",
-             "raw_content": "telefone (11) 91234-5678, comercial@empresa.example"},
-        ]}
-        empty_response = Mock()
-        empty_response.json.return_value = {"results": []}
-        post.side_effect = [response, empty_response]
-        with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}), \
-             patch("sys.stdout", new_callable=StringIO) as output:
+        search.side_effect = [
+            [
+                {"url": "https://[invalid", "title": "Empresa inválida Guarulhos",
+                 "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@example.com"},
+                {"url": "https://directory.example/incomplete", "title": "Empresa A Guarulhos",
+                 "content": "Serviços em Guarulhos, comercial@empresa.example"},
+                {"url": "https://directory.example/" + "a" * 100, "title": "Empresa B Guarulhos",
+                 "content": "Serviços em Guarulhos",
+                 "raw_content": "telefone (11) 91234-5678, comercial@empresa.example"},
+            ],
+            [],
+        ]
+        with patch("sys.stdout", new_callable=StringIO) as output:
             agent_crm.collect()
         add.assert_called_once()
         self.assertIn("invalid_source=1", output.getvalue())
         self.assertIn("incomplete_or_unrelated=1", output.getvalue())
-        self.assertTrue(post.call_args.kwargs["json"]["include_raw_content"])
         self.assertEqual(add.call_args.args[0]["company"], "Empresa B Guarulhos")
         self.assertEqual(add.call_args.args[0]["phone"], "11912345678")
         self.assertEqual(add.call_args.args[0]["source"], "https://directory.example/" + "a" * 100)
         self.assertEqual(add.call_args.args[0]["email"], "comercial@empresa.example")
 
+    @patch.object(agent_crm, "getpage", return_value="")
     @patch.object(agent_crm, "add")
     @patch.object(agent_crm, "get_email", return_value=[])
     @patch.object(agent_crm, "get_source", return_value=[])
     @patch.object(agent_crm, "leads_today")
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "cities_for_day", return_value=["Guarulhos"])
-    @patch.object(agent_crm.requests, "post")
+    @patch.object(agent_crm, "web_search")
     def test_second_pass_uses_a_different_query_and_stops_at_target(
-        self, post, cities, limits, today, source, email, add
+        self, search, cities, limits, today, source, email, add, getpage
     ):
         today.return_value = [
             {"companyname": "Existing", "emailaddress1": "existing@example.com", "telephone1": "11912345678"}
         ] * 21
-        first = Mock()
-        first.json.return_value = {"results": []}
-        second = Mock()
-        second.json.return_value = {"results": [
-            {"url": "https://cleaning.example", "title": "Empresa de limpeza em Guarulhos",
-             "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@cleaning.example"},
-            {"url": "https://second.example", "title": "Empresa de limpeza em Guarulhos",
-             "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@second.example"},
-        ]}
-        post.side_effect = [first, second]
-        with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}):
-            agent_crm.collect()
-        self.assertEqual(post.call_count, 2)
-        self.assertNotEqual(post.call_args_list[0].kwargs["json"]["query"],
-                            post.call_args_list[1].kwargs["json"]["query"])
+        search.side_effect = [
+            [],
+            [
+                {"url": "https://cleaning.example", "title": "Empresa de limpeza em Guarulhos",
+                 "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@cleaning.example"},
+                {"url": "https://second.example", "title": "Empresa de limpeza em Guarulhos",
+                 "content": "Serviços em Guarulhos, telefone (11) 91234-5678, contato@second.example"},
+            ],
+        ]
+        agent_crm.collect()
+        self.assertEqual(search.call_count, 2)
+        self.assertNotEqual(search.call_args_list[0].args[0], search.call_args_list[1].args[0])
         add.assert_called_once()
 
     @patch.object(agent_crm, "leads_today", return_value=[])
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "cities_for_day", return_value=["Guarulhos"])
-    @patch.object(agent_crm.requests, "post", side_effect=requests.ConnectionError("unavailable"))
-    def test_collection_fails_visibly_if_every_search_fails(self, post, cities, limits, today):
-        with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}):
-            with self.assertRaisesRegex(RuntimeError, "All Tavily searches failed"):
-                agent_crm.collect()
+    @patch.object(agent_crm, "web_search", side_effect=RuntimeError("unavailable"))
+    def test_collection_fails_visibly_if_every_search_fails(self, search, cities, limits, today):
+        with self.assertRaisesRegex(RuntimeError, "All web searches failed"):
+            agent_crm.collect()
 
     @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})
     @patch.object(agent_crm, "update")
@@ -249,19 +243,18 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertLessEqual(utf16_len, 100)
         self.assertEqual(payload["companyname"], "A" * 98 + "🔧")
 
+    @patch.object(agent_crm, "getpage", return_value="")
     @patch.object(agent_crm, "add")
     @patch.object(agent_crm, "get_email", return_value=[])
     @patch.object(agent_crm, "get_source", return_value=[])
     @patch.object(agent_crm, "leads_today", return_value=[])
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "cities_for_day", return_value=["Guarulhos"])
-    @patch.object(agent_crm.requests, "post")
+    @patch.object(agent_crm, "web_search")
     def test_collection_skips_single_dataverse_400_and_continues(
-        self, post, cities, limits, today, source, email, add
+        self, search, cities, limits, today, source, email, add, getpage
     ):
-        response = Mock()
-        response.raise_for_status.return_value = None
-        response.json.return_value = {"results": [
+        search.return_value = [
             {
                 "url": "https://first.example/contato",
                 "title": "Empresa Limpeza Um",
@@ -272,17 +265,15 @@ class CampaignGuardTests(unittest.TestCase):
                 "title": "Empresa Limpeza Dois",
                 "content": "Serviços de limpeza em Guarulhos (11) 98765-4321 dois@second.example",
             },
-        ]}
-        post.return_value = response
+        ]
         add.side_effect = [
             RuntimeError('Dataverse HTTP 400: {"error":{"code":"0x80044331","message":"validation error"}}'),
             None,
             None,
             None,
         ]
-        with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}):
-            with patch("sys.stdout", new_callable=StringIO) as out:
-                agent_crm.collect()
+        with patch("sys.stdout", new_callable=StringIO) as out:
+            agent_crm.collect()
         self.assertIn("CRM validation skip:", out.getvalue())
         self.assertIn("crm_skipped=1", out.getvalue())
         self.assertGreaterEqual(add.call_count, 2)
