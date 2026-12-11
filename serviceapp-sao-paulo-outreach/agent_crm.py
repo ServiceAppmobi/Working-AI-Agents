@@ -5,7 +5,7 @@ from email.utils import parseaddr
 from urllib.parse import urlparse,urlsplit,urlunsplit,quote
 import requests
 from municipalities import cities_for_day, mentions_city
-from campaign_template import render_campaign
+from campaign_template import render_campaign, render_campaign_subject, render_campaign_text
 from campaign_policy import completed_healthy_weeks, limits
 from campaign_reporting import campaign_contacts, campaign_stats, render_campaign_report
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
@@ -13,6 +13,10 @@ RAMP_START=datetime.date(2026,12,3);MAX_SEND,MAX_DAILY=limits(0);RESEND="https:/
 QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
 ROLE={"contato","contact","comercial","atendimento","vendas","info","orcamento","orçamento","servicos","service","administrativo","office","hello","suporte"}
 PERSONAL={"gmail.com","hotmail.com","outlook.com","yahoo.com","icloud.com","live.com","aol.com","proton.me","protonmail.com"}
+IGNORED_EMAIL_LOCALS={"noreply","no-reply","donotreply","do-not-reply","mailer-daemon","postmaster","abuse","hostmaster","webmaster","privacy","privacidade","lgpd","dpo","sac","ouvidoria","imprensa","press","rh","vagas","trabalheconosco","curriculo","financeiro","cobranca","faturamento","juridico","compliance","security","spam","bounce","unsubscribe"}
+IGNORED_EMAIL_DOMAINS={"sentry.io","wixpress.com","wix.com","wordpress.com","wordpress.org","example.org","yourdomain.com","domain.com","email.com","teste.com","test.com","schema.org","w3.org","gravatar.com","cloudflare.com","google.com","facebook.com","instagram.com","whatsapp.com","youtube.com","linkedin.com","twitter.com","x.com","apple.com","microsoft.com","guiamais.com.br","solutudo.com.br","telelistas.net","getninjas.com.br","habitissimo.com.br","cronoshare.com.br","triider.com","apontador.com.br","paginasamarelas.com.br","reclameaqui.com.br","yelp.com","yelp.com.br","tripadvisor.com","tripadvisor.com.br","olx.com.br","mercadolivre.com.br","infoisinfo.com.br","econodata.com.br","cnpj.biz","casadosdados.com.br","empresasaqui.com.br"}
+IGNORED_EMAIL_SUFFIXES=(".png",".jpg",".jpeg",".gif",".svg",".webp",".css",".js",".woff",".woff2",".ico",".pdf")
+GENERIC_TITLE_SEGMENTS={"home","início","inicio","contato","fale conosco","orçamento","orcamento","orçamento grátis","orcamento gratis","são paulo","sao paulo","sp","brasil","guiamais","solutudo","telelistas","getninjas","habitissimo","facebook","instagram","linkedin"}
 KNOWN_CATEGORIES={"elétrica","hidráulica","limpeza","reformas","ar-condicionado","jardinagem","montagem"}
 EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
 def base():
@@ -124,7 +128,32 @@ def role_email(e):
  local,domain=e.lower().split("@",1)
  return domain not in PERSONAL and any(x in re.sub("[^a-z]","",local) for x in ROLE)
 def valid_contact_email(e):
- return bool(e and EMAIL.fullmatch(e))
+ if not e or not EMAIL.fullmatch(e):return False
+ low=e.strip().lower()
+ if low.endswith(IGNORED_EMAIL_SUFFIXES):return False
+ local,domain=low.split("@",1)
+ if local in IGNORED_EMAIL_LOCALS or any(local.startswith(p) for p in ("noreply","no-reply","donotreply","do-not-reply")):return False
+ if any(domain==d or domain.endswith("."+d) for d in IGNORED_EMAIL_DOMAINS):return False
+ return True
+def pick_best_email(emails,url):
+ if not emails:return None
+ host=(urlparse(url).hostname or "").lower().removeprefix("www.")
+ def score(e):
+  local,domain=e.split("@",1)
+  same_domain=1 if host and (domain==host or domain.endswith("."+host) or host.endswith("."+domain)) else 0
+  not_personal=0 if domain in PERSONAL else 1
+  is_role=1 if any(x in re.sub("[^a-z]","",local) for x in ROLE) else 0
+  return (-same_domain,-not_personal,-is_role,e)
+ return sorted(emails,key=score)[0]
+def clean_company_name(title):
+ text=re.sub(r"\s+"," ",(title or "")).strip()
+ if not text:return ""
+ parts=[p.strip(" -–—|:") for p in re.split(r"\s*(?:\||::|\s-\s|\s–\s|\s—\s)\s*",text) if p.strip(" -–—|:")]
+ if len(parts)>1:
+  for part in parts:
+   if part.lower() not in GENERIC_TITLE_SEGMENTS and len(part)>=3:
+    return truncate_utf16(part,100)
+ return truncate_utf16(text,100)
 def complete_contact(company,email,phone):
  return bool((company or "").strip() and valid_contact_email(email) and normphone(phone))
 def normphone(p):
@@ -143,8 +172,8 @@ def parse(txt,url,title,snip):
  categories={"elétrica":("eletricista","elétrica","eletrica"),"hidráulica":("encanador","hidráulica","hidraulica"),"limpeza":("limpeza","faxina"),"reformas":("reforma","pintor","pintura","construção"),"ar-condicionado":("ar-condicionado","ar condicionado","refrigeração"),"jardinagem":("jardinagem","jardineiro"),"montagem":("montador","montagem de móveis")}
  matched=[category for category,terms in categories.items() if any(term in joined for term in terms)]
  whats=("whatsapp" in joined or "wa.me" in joined or "whats" in joined)
- email=sorted(emails)[0] if emails else None;phone=sorted(phones)[0] if phones else None
- company=truncate_utf16(title,100)
+ email=pick_best_email(emails,url);phone=sorted(phones)[0] if phones else None
+ company=clean_company_name(title)
  if not complete_contact(company,email,phone):return []
  return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.65}]
 def add(c):
@@ -218,11 +247,12 @@ def collect():
  print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}, crm_skipped={crm_skipped}")
  print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
  if failed and not searched:raise RuntimeError("All web searches failed; no results could be evaluated")
-def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None):
+def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None,reply_to=None):
  key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
  d={"from":sender,"to":[to],"subject":subj,"html":body}
  if text:d["text"]=text
+ if reply_to:d["reply_to"]=reply_to
  if attachments:d["attachments"]=attachments
  if headers_extra:d["headers"]=headers_extra
  headers={"Authorization":"Bearer "+key}
@@ -269,20 +299,35 @@ def unsubscribe_url():
  if not EMAIL.fullmatch(sender_email):raise RuntimeError("EMAIL_FROM must contain a valid mailbox")
  return "mailto:"+sender_email+"?subject="+quote("Remover meu email")
 
-def render_email(name,category,unsubscribe):
+def render_email(name,category,unsubscribe,city="São Paulo"):
  return render_campaign(
   name,category,os.getenv("LANDING_PAGE_URL") or "https://mobile.serviceapp.mobi",
   os.getenv("APP_PLAY_URL") or "https://play.google.com/store/apps/details?id=pl.serviceapp",
   os.getenv("APP_APPLE_URL") or "https://apps.apple.com/ie/app/pl-serviceapp/id1253478797",
-  unsubscribe)
+  unsubscribe,city=city)
+
+def render_email_text(name,category,unsubscribe,city="São Paulo"):
+ return render_campaign_text(
+  name,category,os.getenv("LANDING_PAGE_URL") or "https://mobile.serviceapp.mobi",
+  os.getenv("APP_PLAY_URL") or "https://play.google.com/store/apps/details?id=pl.serviceapp",
+  os.getenv("APP_APPLE_URL") or "https://apps.apple.com/ie/app/pl-serviceapp/id1253478797",
+  unsubscribe,city=city)
 
 def send_test_email():
  preview_url=unsubscribe_url()
- resend(os.getenv("ADMIN_EMAIL"),"ServiceApp — teste do novo email",render_email("Teste","limpeza",preview_url),"Email de teste do template ServiceApp. Nenhuma mensagem foi enviada a prestadores.")
+ sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1] or None
+ resend(
+  os.getenv("ADMIN_EMAIL"),
+  "[Teste] " + render_campaign_subject("Empresa Exemplo","limpeza","São Paulo"),
+  render_email("Empresa Exemplo","limpeza",preview_url,city="São Paulo"),
+  render_email_text("Empresa Exemplo","limpeza",preview_url,city="São Paulo"),
+  reply_to=sender_email,
+ )
  print("Test email sent only to ADMIN_EMAIL; no prospect emails sent.")
 def send_campaign(ids=None):
  if not os.getenv("RESEND_API_KEY"):raise RuntimeError("RESEND_API_KEY missing")
  unsubscribe=unsubscribe_url()
+ sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1] or None
  daily_send_limit,_,healthy=campaign_limits()
  remaining=max(0,daily_send_limit-attempts_today(daily_send_limit))
  if not remaining:
@@ -300,15 +345,21 @@ def send_campaign(ids=None):
   lead_id=row["leadid"]
   timestamp=datetime.datetime.now(TZ).isoformat()
   update(lead_id,{fld("status"):"sending",fld("lastsentat"):timestamp,fld("deliverystatus"):"sending"})
-  body=render_email(row.get("companyname") or "profissional",row[fld("category")],unsubscribe)
+  company_name=clean_company_name(row.get("companyname")) or "profissional"
+  category=row.get(fld("category")) or "não verificada"
+  city=row.get(fld("city")) or "São Paulo"
+  subject=render_campaign_subject(company_name,category,city)
+  body=render_email(company_name,category,unsubscribe,city=city)
+  text_body=render_email_text(company_name,category,unsubscribe,city=city)
   try:
    response=resend(
     row["emailaddress1"],
-    "ServiceApp — mais clientes para seus serviços",
+    subject,
     body,
-    "Conheça o ServiceApp: https://mobile.serviceapp.mobi",
+    text_body,
     idempotency_key="serviceapp-prospect-"+lead_id,
     headers_extra={"List-Unsubscribe":"<"+unsubscribe+">"},
+    reply_to=sender_email,
    )
   except requests.RequestException as exc:
    update(lead_id,{fld("status"):"failed",fld("deliverystatus"):"failed"})
@@ -355,7 +406,7 @@ def sync():
     lid=leads[0]["leadid"]
     if event in ("bounced","complained","suppressed"):
      update(lid,{fld("suppressed"):True,fld("status"):"suppressed",fld("suppressionreason"):"email."+event,fld("deliverystatus"):event})
-    elif event=="delivered":
+    elif event in ("delivered","opened","clicked"):
      update(lid,{fld("deliverystatus"):"delivered"})
     elif event in ("failed","delivery_delayed","sent"):
      update(lid,{fld("deliverystatus"):event})

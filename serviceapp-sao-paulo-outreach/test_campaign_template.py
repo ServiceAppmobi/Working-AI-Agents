@@ -1,7 +1,7 @@
 import unittest
 from html.parser import HTMLParser
 
-from campaign_template import render_campaign
+from campaign_template import render_campaign, render_campaign_subject, render_campaign_text
 
 
 class Links(HTMLParser):
@@ -24,6 +24,7 @@ class TemplateTests(unittest.TestCase):
             "https://play.google.com/store/apps/details?id=pl.serviceapp",
             "https://apps.apple.com/ie/app/pl-serviceapp/id1253478797",
             "https://campaign.example/unsubscribe?token=a&other=b",
+            city="Guarulhos",
         )
         parser = Links()
         parser.feed(body)
@@ -33,10 +34,35 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("https://campaign.example/unsubscribe?token=a&other=b", parser.urls)
         self.assertIn("&lt;name &amp; &quot;company&quot;&gt;", body)
         self.assertIn("limpeza &amp; reparos", body)
-        self.assertIn("$45", body)
+        self.assertIn("Guarulhos", body)
         self.assertNotIn("$name", body)
-        self.assertIn("assets/logo-heksagon.png", body)
-        self.assertIn("assets/sao-paulo-clean.jpg", body)
+        self.assertNotIn("$45", body)
+        self.assertNotIn("raw.githubusercontent.com", body)
+        self.assertNotIn("APP LAUNCH", body)
+
+    def test_plain_text_and_subject_match_campaign_details(self):
+        text = render_campaign_text(
+            "Elétrica Silva",
+            "elétrica",
+            "https://mobile.serviceapp.mobi",
+            "https://play.google.com/store/apps/details?id=pl.serviceapp",
+            "https://apps.apple.com/ie/app/pl-serviceapp/id1253478797",
+            "mailto:office@serviceapp.mobi?subject=Remover%20meu%20email",
+            city="Osasco",
+        )
+        self.assertIn("Olá Elétrica Silva,", text)
+        self.assertIn("Osasco", text)
+        self.assertIn("elétrica", text)
+        self.assertIn("https://mobile.serviceapp.mobi", text)
+        self.assertIn("mailto:office@serviceapp.mobi?subject=Remover%20meu%20email", text)
+        self.assertEqual(
+            render_campaign_subject("Elétrica Silva", "elétrica", "Osasco"),
+            "Novos pedidos de elétrica em Osasco",
+        )
+        self.assertEqual(
+            render_campaign_subject("Elétrica Silva", "não verificada", "Osasco"),
+            "Pedidos de clientes em Osasco para Elétrica Silva",
+        )
 
     def test_rejects_non_https_links(self):
         with self.assertRaises(ValueError):

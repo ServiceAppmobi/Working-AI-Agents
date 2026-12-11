@@ -278,3 +278,43 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertIn("crm_skipped=1", out.getvalue())
         self.assertGreaterEqual(add.call_count, 2)
 
+    def test_junk_and_directory_emails_are_filtered_and_domain_email_preferred(self):
+        candidates = agent_crm.parse(
+            "noreply@hidraulicasilva.com.br contato@guiamais.com.br logo@2x.png "
+            "atendimento@hidraulicasilva.com.br a.random@gmail.com (11) 91234-5678",
+            "https://www.hidraulicasilva.com.br/contato",
+            "Hidráulica Silva - Encanador 24h | GuiaMais",
+            "Serviços de hidráulica em São Paulo",
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["email"], "atendimento@hidraulicasilva.com.br")
+        self.assertEqual(candidates[0]["company"], "Hidráulica Silva")
+
+    def test_only_junk_emails_produces_no_candidate(self):
+        candidates = agent_crm.parse(
+            "noreply@empresa.com.br privacidade@empresa.com.br contato@getninjas.com.br (11) 91234-5678",
+            "https://empresa.com.br",
+            "Empresa de Limpeza",
+            "Serviços de limpeza em São Paulo",
+        )
+        self.assertEqual(candidates, [])
+
+    @patch.object(agent_crm, "update")
+    @patch.object(agent_crm, "api", return_value={"value": [{"leadid": "lead-1"}]})
+    @patch.object(agent_crm.requests, "get")
+    def test_resend_sync_marks_opened_and_clicked_as_delivered(self, get, api, update):
+        resp = Mock(status_code=200, ok=True)
+        resp.json.return_value = {
+            "data": [
+                {"id": "msg-1", "last_event": "opened"},
+                {"id": "msg-2", "last_event": "clicked"},
+            ],
+            "has_more": False,
+        }
+        get.return_value = resp
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key"}):
+            agent_crm.sync()
+        self.assertEqual(update.call_count, 2)
+        for call in update.call_args_list:
+            self.assertEqual(call.args[1][agent_crm.fld("deliverystatus")], "delivered")
+
