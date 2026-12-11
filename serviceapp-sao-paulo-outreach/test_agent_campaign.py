@@ -234,3 +234,56 @@ class CampaignGuardTests(unittest.TestCase):
             ):
                 agent_crm.sync()
         self.assertNotIn("test-key", str(response.json.return_value))
+
+    @patch.object(agent_crm, "api")
+    def test_companyname_with_emojis_fits_dataverse_utf16_limit(self, api):
+        # 98 ASCII chars + 2 emojis = 100 Python chars, but 102 UTF-16 code units
+        emoji_title = "A" * 98 + "🔧⚡"
+        agent_crm.add({
+            "company": emoji_title, "email": "comercial@cleaning.example", "phone": "11912345678",
+            "city": "Guarulhos", "category": "limpeza", "source": "https://cleaning.example",
+            "whatsapp": False, "confidence": 0.65,
+        })
+        payload = api.call_args.args[2]
+        utf16_len = len(payload["companyname"].encode("utf-16-le")) // 2
+        self.assertLessEqual(utf16_len, 100)
+        self.assertEqual(payload["companyname"], "A" * 98 + "🔧")
+
+    @patch.object(agent_crm, "add")
+    @patch.object(agent_crm, "get_email", return_value=[])
+    @patch.object(agent_crm, "get_source", return_value=[])
+    @patch.object(agent_crm, "leads_today", return_value=[])
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "cities_for_day", return_value=["Guarulhos"])
+    @patch.object(agent_crm.requests, "post")
+    def test_collection_skips_single_dataverse_400_and_continues(
+        self, post, cities, limits, today, source, email, add
+    ):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"results": [
+            {
+                "url": "https://first.example/contato",
+                "title": "Empresa Limpeza Um",
+                "content": "Serviços de limpeza em Guarulhos (11) 91234-5678 um@first.example",
+            },
+            {
+                "url": "https://second.example/contato",
+                "title": "Empresa Limpeza Dois",
+                "content": "Serviços de limpeza em Guarulhos (11) 98765-4321 dois@second.example",
+            },
+        ]}
+        post.return_value = response
+        add.side_effect = [
+            RuntimeError('Dataverse HTTP 400: {"error":{"code":"0x80044331","message":"validation error"}}'),
+            None,
+            None,
+            None,
+        ]
+        with patch.dict("os.environ", {"TAVILY_API_KEY": "test-key"}):
+            with patch("sys.stdout", new_callable=StringIO) as out:
+                agent_crm.collect()
+        self.assertIn("CRM validation skip:", out.getvalue())
+        self.assertIn("crm_skipped=1", out.getvalue())
+        self.assertGreaterEqual(add.call_count, 2)
+

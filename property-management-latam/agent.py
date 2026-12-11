@@ -59,12 +59,29 @@ def search(q):
  k=os.getenv("TAVILY_API_KEY")
  if not k:raise RuntimeError("TAVILY_API_KEY missing")
  r=requests.post("https://api.tavily.com/search",json={"api_key":k,"query":q,"search_depth":"basic","max_results":10},timeout=35);r.raise_for_status();return r.json().get("results",[])
+def truncate_utf16(value,max_units):
+ text=(value or "").strip()
+ if len(text.encode("utf-16-le"))//2<=max_units:return text
+ out=[];used=0
+ for ch in text:
+  units=len(ch.encode("utf-16-le"))//2
+  if used+units>max_units:break
+  out.append(ch);used+=units
+ return "".join(out).rstrip()
+def compact_source_url(url):
+ parsed=urlparse(url or "")
+ if parsed.scheme not in ("http","https") or not parsed.netloc:return ""
+ clean=f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+ if len(clean.encode("utf-16-le"))//2<=100:return clean
+ origin=f"{parsed.scheme}://{parsed.netloc}"
+ return origin if len(origin.encode("utf-16-le"))//2<=100 else ""
 def add(x):
  e=x["email"].replace("'","''")
  if api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid","$top":"1"}).get("value"):return False
- p={"companyname":x["company"][:100],"emailaddress1":x["email"],"websiteurl":x["url"][:200],"subject":SUBJECT,
- "description":("Potential B2B property-management prospect. Public source: "+x["source"]+" | Product: "+SITE+" | Verify fit and lawful contact basis before outreach.")[:1800]}
- p.update({fld("city"):x["country"],fld("category"):"property management / condominium administration",fld("sourceurl"):x["source"][:200],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):0.7,fld("suppressed"):False,fld("deliverystatus"):"discovered"})
+ source=compact_source_url(x["source"])
+ p={"companyname":truncate_utf16(x["company"],100),"emailaddress1":truncate_utf16(x["email"],100),"websiteurl":truncate_utf16(x["url"],200),"subject":SUBJECT,
+ "description":truncate_utf16("Potential B2B property-management prospect. Public source: "+x["source"]+" | Product: "+SITE+" | Verify fit and lawful contact basis before outreach.",1800)}
+ p.update({fld("city"):truncate_utf16(x["country"],100),fld("category"):"property management / condominium administration",fld("sourceurl"):source,fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):0.7,fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p);return True
 def collect():
  existing=len(rows());added=0

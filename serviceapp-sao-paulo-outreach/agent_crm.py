@@ -101,15 +101,24 @@ def attempts_today(limit=MAX_SEND):
  filt=f"{fld('lastsentat')} ge '{start.isoformat()}' and {fld('lastsentat')} lt '{end.isoformat()}'"
  return len(api("GET","/leads",params={"$filter":filt,"$select":"leadid","$top":str(limit)}).get("value",[]))
 def update(id,p):api("PATCH",f"/leads({id})",p)
+def truncate_utf16(value,max_units):
+ text=(value or "").strip()
+ if len(text.encode("utf-16-le"))//2<=max_units:return text
+ out=[];used=0
+ for ch in text:
+  units=len(ch.encode("utf-16-le"))//2
+  if used+units>max_units:break
+  out.append(ch);used+=units
+ return "".join(out).rstrip()
 def compact_source_url(url):
  try:
   parts=urlsplit(url)
   if parts.scheme not in ("http","https") or not parts.hostname or parts.username or parts.password:return ""
  except (TypeError,ValueError):return ""
  compact=urlunsplit((parts.scheme,parts.netloc,parts.path,"",""))
- if len(compact)<=100:return compact
+ if len(compact.encode("utf-16-le"))//2<=100:return compact
  origin=urlunsplit((parts.scheme,parts.netloc,"","",""))
- return origin if len(origin)<=100 else ""
+ return origin if len(origin.encode("utf-16-le"))//2<=100 else ""
 def role_email(e):
  if not e or not EMAIL.fullmatch(e):return False
  local,domain=e.lower().split("@",1)
@@ -135,16 +144,19 @@ def parse(txt,url,title,snip):
  matched=[category for category,terms in categories.items() if any(term in joined for term in terms)]
  whats=("whatsapp" in joined or "wa.me" in joined or "whats" in joined)
  email=sorted(emails)[0] if emails else None;phone=sorted(phones)[0] if phones else None
- company=(title or "").strip()[:100]
+ company=truncate_utf16(title,100)
  if not complete_contact(company,email,phone):return []
  return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.65}]
 def add(c):
- if not complete_contact(c.get("company"),c.get("email"),c.get("phone")):
+ company=truncate_utf16(c.get("company"),100)
+ email=truncate_utf16(c.get("email"),100)
+ phone=truncate_utf16(c.get("phone"),50)
+ if not complete_contact(company,email,phone):
   raise ValueError("Campaign contacts require a name, email, and phone number")
  source=compact_source_url(c["source"])
  if not source or len(c["source"])>1800:raise ValueError("Source URL cannot be represented safely in CRM fields")
- p={"companyname":c["company"],"emailaddress1":c["email"],"telephone1":c["phone"],"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":"Public business source; review before outreach.\nOriginal source URL: "+c["source"]}
- p.update({fld("city"):c["city"],fld("category"):c["category"],fld("sourceurl"):source,fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
+ p={"companyname":company,"emailaddress1":email,"telephone1":phone,"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":truncate_utf16("Public business source; review before outreach.\nOriginal source URL: "+c["source"],2000)}
+ p.update({fld("city"):truncate_utf16(c["city"],100),fld("category"):truncate_utf16(c["category"],100),fld("sourceurl"):source,fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p)
 def collect():
  key=os.getenv("TAVILY_API_KEY")
@@ -152,7 +164,7 @@ def collect():
  send_limit,daily_limit,healthy=campaign_limits()
  already_complete=sum(complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1")) for r in leads_today())
  limit=max(0,daily_limit-already_complete);n=0
- searched=failed=results=invalid_source=wrong_city=incomplete=duplicates=0
+ searched=failed=results=invalid_source=wrong_city=incomplete=duplicates=crm_skipped=0
  print(f"Campaign limits: {send_limit} sends / {daily_limit} complete contacts (healthy weeks: {healthy})")
  cities=cities_for_day(datetime.date.fromisoformat(TODAY))
  for query_offset in (0,5):
@@ -179,9 +191,14 @@ def collect():
      if get_source(url) or (c["email"] and get_email(c["email"])):
       duplicates+=1;continue
      c["city"]=city
-     add(c);n+=1
+     try:
+      add(c);n+=1
+     except RuntimeError as exc:
+      if "Dataverse HTTP 400" in str(exc):
+       crm_skipped+=1;print("CRM validation skip:",str(exc)[:180]);continue
+      raise
      if n>=limit:break
- print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}")
+ print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}, crm_skipped={crm_skipped}")
  print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
  if failed and not searched:raise RuntimeError("All Tavily searches failed; no results could be evaluated")
 def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None):
