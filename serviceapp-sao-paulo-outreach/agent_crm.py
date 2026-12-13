@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ServiceApp outreach CRM-first agent."""
-import os,sys,re,datetime,base64,hashlib
+import os,sys,re,datetime,base64,hashlib,random,time
 from email.utils import parseaddr
 from urllib.parse import urlparse,urlsplit,urlunsplit,quote
 import requests
@@ -12,7 +12,7 @@ TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(T
 RAMP_START=datetime.date(2026,12,3);MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com"
 QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
 ROLE={"contato","contact","comercial","atendimento","vendas","info","orcamento","orçamento","servicos","service","administrativo","office","hello","suporte"}
-PERSONAL={"gmail.com","hotmail.com","outlook.com","yahoo.com","icloud.com","live.com","aol.com","proton.me","protonmail.com"}
+PERSONAL={"gmail.com","googlemail.com","hotmail.com","hotmail.com.br","outlook.com","outlook.com.br","yahoo.com","yahoo.com.br","icloud.com","me.com","live.com","live.com.br","msn.com","aol.com","proton.me","protonmail.com","bol.com.br","uol.com.br","terra.com.br","ig.com.br","globo.com","r7.com","zipmail.com.br"}
 IGNORED_EMAIL_LOCALS={"noreply","no-reply","donotreply","do-not-reply","mailer-daemon","postmaster","abuse","hostmaster","webmaster","privacy","privacidade","lgpd","dpo","sac","ouvidoria","imprensa","press","rh","vagas","trabalheconosco","curriculo","financeiro","cobranca","faturamento","juridico","compliance","security","spam","bounce","unsubscribe"}
 IGNORED_EMAIL_DOMAINS={"sentry.io","wixpress.com","wix.com","wordpress.com","wordpress.org","example.org","yourdomain.com","domain.com","email.com","teste.com","test.com","schema.org","w3.org","gravatar.com","cloudflare.com","google.com","facebook.com","instagram.com","whatsapp.com","youtube.com","linkedin.com","twitter.com","x.com","apple.com","microsoft.com","guiamais.com.br","solutudo.com.br","telelistas.net","getninjas.com.br","habitissimo.com.br","cronoshare.com.br","triider.com","apontador.com.br","paginasamarelas.com.br","reclameaqui.com.br","yelp.com","yelp.com.br","tripadvisor.com","tripadvisor.com.br","olx.com.br","mercadolivre.com.br","infoisinfo.com.br","econodata.com.br","cnpj.biz","casadosdados.com.br","empresasaqui.com.br"}
 IGNORED_EMAIL_SUFFIXES=(".png",".jpg",".jpeg",".gif",".svg",".webp",".css",".js",".woff",".woff2",".ico",".pdf")
@@ -135,6 +135,40 @@ def valid_contact_email(e):
  if local in IGNORED_EMAIL_LOCALS or any(local.startswith(p) for p in ("noreply","no-reply","donotreply","do-not-reply")):return False
  if any(domain==d or domain.endswith("."+d) for d in IGNORED_EMAIL_DOMAINS):return False
  return True
+def email_domain(e):
+ return e.strip().lower().split("@",1)[1] if e and "@" in e else ""
+def is_personal_email(e):
+ return email_domain(e) in PERSONAL
+def domain_matches_source(e,url):
+ host=(urlparse(url or "").hostname or "").lower().removeprefix("www.")
+ domain=email_domain(e)
+ return bool(host and domain and (domain==host or domain.endswith("."+host) or host.endswith("."+domain)))
+_MX_CACHE={}
+def has_mx(domain):
+ """True/False when DNS answers, None when the lookup itself fails."""
+ domain=(domain or "").strip().lower()
+ if not domain:return False
+ if domain in _MX_CACHE:return _MX_CACHE[domain]
+ try:
+  r=requests.get("https://dns.google/resolve",params={"name":domain,"type":"MX"},timeout=8)
+  if r.status_code!=200:return None
+  answers=r.json().get("Answer") or []
+  result=any(a.get("type")==15 and str(a.get("data","")).strip() not in ("","0 .") for a in answers)
+ except Exception:
+  return None
+ _MX_CACHE[domain]=result
+ return result
+def sendable_email(e,source_url=""):
+ """Deliverability gate: valid address with MX. Personal addresses (Gmail etc.)
+ are welcome: ServiceApp targets small entrepreneurs and private individuals,
+ who often have no company domain, so domain matching applies only to
+ business addresses."""
+ if not valid_contact_email(e):return False,"invalid"
+ if source_url and not is_personal_email(e) and not domain_matches_source(e,source_url):return False,"domain_mismatch"
+ mx=has_mx(email_domain(e))
+ if mx is False:return False,"no_mx"
+ if mx is None:return False,"mx_unverified"
+ return True,"ok"
 def pick_best_email(emails,url):
  if not emails:return None
  host=(urlparse(url).hostname or "").lower().removeprefix("www.")
@@ -166,7 +200,7 @@ def getpage(url):
  except:return ""
 def parse(txt,url,title,snip):
  emails={e.lower().rstrip(".,;:") for e in EMAIL.findall(txt+" "+snip)}
- emails={e for e in emails if valid_contact_email(e)};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
+ emails={e for e in emails if valid_contact_email(e) and (is_personal_email(e) or domain_matches_source(e,url))};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
  words=("empresa","serviços","servicos","prestador","profissional","eletric","hidrául","hidraul","limpeza","reforma","manutenção","manutencao","constru");joined=(title+" "+snip+" "+txt[:3500]).lower()
  if not any(w in joined for w in words):return []
  categories={"elétrica":("eletricista","elétrica","eletrica"),"hidráulica":("encanador","hidráulica","hidraulica"),"limpeza":("limpeza","faxina"),"reformas":("reforma","pintor","pintura","construção"),"ar-condicionado":("ar-condicionado","ar condicionado","refrigeração"),"jardinagem":("jardinagem","jardineiro"),"montagem":("montador","montagem de móveis")}
@@ -175,7 +209,7 @@ def parse(txt,url,title,snip):
  email=pick_best_email(emails,url);phone=sorted(phones)[0] if phones else None
  company=clean_company_name(title)
  if not complete_contact(company,email,phone):return []
- return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.65}]
+ return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.9 if role_email(email) else 0.7 if is_personal_email(email) else 0.8}]
 def add(c):
  company=truncate_utf16(c.get("company"),100)
  email=truncate_utf16(c.get("email"),100)
@@ -340,8 +374,19 @@ def send_campaign(ids=None):
  candidates=[r for r in candidates
              if not r.get(fld("suppressed"))
              and complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1"))]
- sent=0
+ eligible=[];skipped={}
+ for r in candidates:
+  ok,reason=sendable_email(r.get("emailaddress1"),r.get("websiteurl") or r.get(fld("sourceurl")) or "")
+  if ok:eligible.append(r)
+  else:skipped[reason]=skipped.get(reason,0)+1
+ if skipped:print("Campaign contacts skipped by deliverability gate: "+", ".join(f"{k}={v}" for k,v in sorted(skipped.items())))
+ candidates=eligible
+ sent=0;attempted=0
  for row in candidates[:remaining]:
+  if attempted:
+   delay=random.uniform(float(os.getenv("SEND_DELAY_MIN_SECONDS","45")),float(os.getenv("SEND_DELAY_MAX_SECONDS","120")))
+   time.sleep(max(0,delay))
+  attempted+=1
   lead_id=row["leadid"]
   timestamp=datetime.datetime.now(TZ).isoformat()
   update(lead_id,{fld("status"):"sending",fld("lastsentat"):timestamp,fld("deliverystatus"):"sending"})
@@ -374,7 +419,7 @@ def send_campaign(ids=None):
    continue
   update(lead_id,{fld("status"):"sent",fld("resendid"):message_id,fld("deliverystatus"):"sent"})
   sent+=1
- print(f"Campaign emails sent: {sent} (daily cap {daily_send_limit}; eligible contacts attempted: {min(len(candidates),remaining)}; healthy weeks: {healthy})")
+ print(f"Campaign emails sent: {sent} (daily cap {daily_send_limit}; eligible contacts attempted: {attempted}; healthy weeks: {healthy})")
  return sent
 def sync():
  # Resend's GET /emails endpoint exposes each sent email's latest delivery event.
@@ -382,7 +427,7 @@ def sync():
  key=os.getenv("RESEND_API_KEY")
  if not key:raise RuntimeError("RESEND_API_KEY missing")
  headers={"Authorization":"Bearer "+key,"Accept":"application/json"}
- cursor=None;n=0;pages=0
+ cursor=None;n=0;pages=0;events={}
  while True:
   params={"limit":100}
   if cursor:params["after"]=cursor
@@ -393,7 +438,10 @@ def sync():
    except ValueError:
     error={}
    detail=error.get("message") or error.get("name") or "Resend rejected the request"
-   raise RuntimeError(f"Resend GET /emails failed (HTTP {r.status_code}): {str(detail)[:240]}")
+   hint=""
+   if r.status_code in (401,403):
+    hint=" The API key is probably restricted to sending only; status sync needs a full-access Resend API key (sending still works with the restricted key)."
+   raise RuntimeError(f"Resend GET /emails failed (HTTP {r.status_code}): {str(detail)[:240]}{hint}")
   data=r.json();items=data.get("data",[])
   if not items:break
   for item in items:
@@ -404,8 +452,11 @@ def sync():
     leads=api("GET","/leads",params={"$filter":f"{fld('resendid')} eq '{safe_id}'","$select":"leadid,"+fld("status")+","+fld("suppressed"),"$top":"1"}).get("value",[])
     if not leads:continue
     lid=leads[0]["leadid"]
+    events[event]=events.get(event,0)+1
     if event in ("bounced","complained","suppressed"):
-     update(lid,{fld("suppressed"):True,fld("status"):"suppressed",fld("suppressionreason"):"email."+event,fld("deliverystatus"):event})
+     reason=item.get("bounce") or item.get("reason") or item.get("error") or ""
+     if isinstance(reason,dict):reason=reason.get("message") or reason.get("type") or ""
+     update(lid,{fld("suppressed"):True,fld("status"):"suppressed",fld("suppressionreason"):truncate_utf16("email."+event+(": "+str(reason)[:160] if reason else ""),200),fld("deliverystatus"):event})
     elif event in ("delivered","opened","clicked"):
      update(lid,{fld("deliverystatus"):"delivered"})
     elif event in ("failed","delivery_delayed","sent"):
@@ -420,6 +471,7 @@ def sync():
   if not next_cursor or next_cursor==cursor:raise RuntimeError("Resend email pagination cursor did not advance")
   cursor=next_cursor
  print(f"Resend email statuses synced into CRM: {n} (pages: {pages})")
+ if events:print("Resend last_event counts (matched CRM contacts): "+", ".join(f"{k}={v}" for k,v in sorted(events.items())))
 if __name__=="__main__":
  cmd=sys.argv[1] if len(sys.argv)>1 else ""
  if cmd=="send":send_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else None)

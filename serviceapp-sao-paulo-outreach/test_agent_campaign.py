@@ -20,8 +20,8 @@ class CampaignGuardTests(unittest.TestCase):
         with patch.dict("os.environ", {"LANDING_PAGE_URL": "", "APP_PLAY_URL": "", "APP_APPLE_URL": ""}):
             body = agent_crm.render_email("A", "limpeza", "mailto:sender@example.com?subject=Remover")
         self.assertIn("https://mobile.serviceapp.mobi", body)
-        self.assertIn("play.google.com/store/apps/details?id=pl.serviceapp", body)
-        self.assertIn("apps.apple.com/ie/app/pl-serviceapp/id1253478797", body)
+        self.assertNotIn("play.google.com", body)
+        self.assertNotIn("apps.apple.com", body)
 
     def test_source_url_fits_existing_crm_limit_and_keeps_original_evidence(self):
         source = "https://cleaning.example/contact?utm_source=directory&id=123#email"
@@ -176,19 +176,22 @@ class CampaignGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "All web searches failed"):
             agent_crm.collect()
 
+    @patch.object(agent_crm.time, "sleep")
+    @patch.object(agent_crm, "has_mx", return_value=True)
     @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})
     @patch.object(agent_crm, "update")
     @patch.object(agent_crm, "attempts_today", return_value=0)
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "campaign_leads")
-    def test_campaign_sends_complete_unsuppressed_contacts_regardless_of_category(self, leads, limits, attempts, update, send):
+    def test_campaign_sends_deliverable_contacts_including_personal(self, leads, limits, attempts, update, send, mx, sleep):
         category = agent_crm.fld("category")
         suppressed = agent_crm.fld("suppressed")
         leads.return_value = [
-            {"leadid": "eligible", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", "telephone1": "11912345678", category: "limpeza"},
-            {"leadid": "personal", "companyname": "Person", "emailaddress1": "person@gmail.com", "telephone1": "11912345678", category: "limpeza"},
-            {"leadid": "suppressed", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", "telephone1": "11912345678", category: "limpeza", suppressed: True},
-            {"leadid": "unknown", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", "telephone1": "11912345678", category: "não verificada"},
+            {"leadid": "eligible", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", "telephone1": "11912345678", "websiteurl": "https://cleaning.example", category: "limpeza"},
+            {"leadid": "personal", "companyname": "Person", "emailaddress1": "person@gmail.com", "telephone1": "11912345678", "websiteurl": "https://person.example", category: "limpeza"},
+            {"leadid": "mismatch", "companyname": "Mismatch Co", "emailaddress1": "info@other.example", "telephone1": "11912345678", "websiteurl": "https://mismatch.example", category: "limpeza"},
+            {"leadid": "suppressed", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", "telephone1": "11912345678", "websiteurl": "https://suppressed.example", category: "limpeza", suppressed: True},
+            {"leadid": "unknown", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", "telephone1": "11912345678", "websiteurl": "https://unknown.example", category: "não verificada"},
             {"leadid": "no-phone", "companyname": "No Phone Co", "emailaddress1": "info@nophone.example", category: "limpeza"},
         ]
         with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
@@ -201,6 +204,7 @@ class CampaignGuardTests(unittest.TestCase):
             {call.args[0] for call in send.call_args_list},
             {"comercial@cleaning.example", "person@gmail.com", "contact@unknown.example"},
         )
+        self.assertEqual(sleep.call_count, 2)
         self.assertEqual(send.call_args_list[0].kwargs["headers_extra"]["List-Unsubscribe"], "<mailto:sender@example.com?subject=Remover%20meu%20email>")
         self.assertEqual(update.call_count, 6)
         self.assertEqual(update.call_args_list[-1].args[1][agent_crm.fld("status")], "sent")
@@ -289,6 +293,30 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["email"], "atendimento@hidraulicasilva.com.br")
         self.assertEqual(candidates[0]["company"], "Hidráulica Silva")
+
+    def test_sendable_email_gate(self):
+        with patch.object(agent_crm, "has_mx", return_value=True):
+            self.assertEqual(agent_crm.sendable_email("contato@empresa.com.br", "https://www.empresa.com.br"), (True, "ok"))
+            # Personal addresses are welcome (small entrepreneurs / private
+            # individuals) and need no domain match with the source site.
+            self.assertEqual(agent_crm.sendable_email("dono@gmail.com", "https://empresa.com.br"), (True, "ok"))
+            self.assertEqual(agent_crm.sendable_email("maria@bol.com.br", "https://empresa.com.br"), (True, "ok"))
+            self.assertEqual(agent_crm.sendable_email("noreply@empresa.com.br", "https://empresa.com.br")[1], "invalid")
+            self.assertEqual(agent_crm.sendable_email("contato@outra.com.br", "https://empresa.com.br")[1], "domain_mismatch")
+        with patch.object(agent_crm, "has_mx", return_value=False):
+            self.assertEqual(agent_crm.sendable_email("contato@empresa.com.br", "https://empresa.com.br")[1], "no_mx")
+            self.assertEqual(agent_crm.sendable_email("dono@gmail.com", "https://empresa.com.br")[1], "no_mx")
+
+    def test_personal_email_only_produces_candidate_with_lower_confidence(self):
+        candidates = agent_crm.parse(
+            "eletricista autonomo joao.silva@gmail.com (11) 91234-5678",
+            "https://www.eletricistajoao.com.br/contato",
+            "Eletricista João Silva",
+            "Serviços de elétrica em São Paulo",
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["email"], "joao.silva@gmail.com")
+        self.assertEqual(candidates[0]["confidence"], 0.7)
 
     def test_only_junk_emails_produces_no_candidate(self):
         candidates = agent_crm.parse(

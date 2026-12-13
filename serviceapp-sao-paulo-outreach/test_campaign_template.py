@@ -29,8 +29,8 @@ class TemplateTests(unittest.TestCase):
         parser = Links()
         parser.feed(body)
         self.assertIn("https://mobile.serviceapp.mobi", parser.urls)
-        self.assertIn("https://play.google.com/store/apps/details?id=pl.serviceapp", parser.urls)
-        self.assertIn("https://apps.apple.com/ie/app/pl-serviceapp/id1253478797", parser.urls)
+        self.assertNotIn("https://play.google.com/store/apps/details?id=pl.serviceapp", parser.urls)
+        self.assertNotIn("https://apps.apple.com/ie/app/pl-serviceapp/id1253478797", parser.urls)
         self.assertIn("https://campaign.example/unsubscribe?token=a&other=b", parser.urls)
         self.assertIn("&lt;name &amp; &quot;company&quot;&gt;", body)
         self.assertIn("limpeza &amp; reparos", body)
@@ -50,14 +50,14 @@ class TemplateTests(unittest.TestCase):
             "mailto:office@serviceapp.mobi?subject=Remover%20meu%20email",
             city="Osasco",
         )
-        self.assertIn("Olá Elétrica Silva,", text)
+        self.assertIn("Olá, equipe Elétrica Silva,", text)
         self.assertIn("Osasco", text)
         self.assertIn("elétrica", text)
         self.assertIn("https://mobile.serviceapp.mobi", text)
         self.assertIn("mailto:office@serviceapp.mobi?subject=Remover%20meu%20email", text)
         self.assertEqual(
             render_campaign_subject("Elétrica Silva", "elétrica", "Osasco"),
-            "Novos pedidos de elétrica em Osasco",
+            "Elétrica Silva: pedidos de elétrica em Osasco",
         )
         self.assertEqual(
             render_campaign_subject("Elétrica Silva", "não verificada", "Osasco"),
