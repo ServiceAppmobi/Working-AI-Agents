@@ -60,7 +60,39 @@ class ReportTests(unittest.TestCase):
         ]
         self.assertEqual(campaign_stats(rows, FIELD, "2026-12-03"), {
             "total": 3, "new_today": 2, "sent_total": 2, "sent_today": 1, "with_email": 3,
+            "suppressed": 0, "pre_send_rejected": 0, "pre_send_rejected_by_reason": {},
+            "soft_bounce_paused": 0, "bounced": 0, "complained": 0, "bounce_rate": 0.0,
         })
+
+
+    def test_verification_suppression_and_bounce_rate_stats(self):
+        rows = [
+            contact(**{FIELD("resendid"): "m1", FIELD("deliverystatus"): "bounced",
+                       FIELD("suppressed"): True,
+                       FIELD("suppressionreason"): "email.bounced: User unknown"}),
+            contact(**{FIELD("resendid"): "m2", FIELD("deliverystatus"): "delivered"}),
+            contact(**{FIELD("suppressed"): True, FIELD("status"): "suppressed",
+                       FIELD("suppressionreason"): "email.verification:user_unknown (SMTP 550)"}),
+            contact(**{FIELD("suppressed"): True, FIELD("status"): "suppressed",
+                       FIELD("suppressionreason"): "email.verification:no_mx"}),
+            contact(**{FIELD("deliverystatus"): "soft_bounced",
+                       FIELD("suppressionreason"):
+                       "soft_bounce:count=1;next_retry=2026-12-20;resendid=m3;reason=x"}),
+        ]
+        stats = campaign_stats(rows, FIELD, "2026-12-03")
+        self.assertEqual(stats["suppressed"], 3)
+        self.assertEqual(stats["pre_send_rejected"], 2)
+        self.assertEqual(stats["pre_send_rejected_by_reason"],
+                         {"user_unknown": 1, "no_mx": 1})
+        self.assertEqual(stats["soft_bounce_paused"], 1)
+        self.assertEqual(stats["bounced"], 2)
+        self.assertEqual(stats["sent_total"], 2)
+        self.assertEqual(stats["bounce_rate"], 1.0)
+        body = render_campaign_report(rows, FIELD, "2026-12-03")
+        self.assertIn("Email verification", body)
+        self.assertIn("Rejected before send by verification: 2", body)
+        self.assertIn("user_unknown: 1", body)
+        self.assertIn("Bounce rate: 100.0%", body)
 
     def test_full_report_contains_contacts_history_and_safe_email_links(self):
         rows = [

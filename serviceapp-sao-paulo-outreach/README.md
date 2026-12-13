@@ -44,9 +44,63 @@ Entra app must be configured for client-credentials access, created as a Dataver
 - The daily workflow sends the prepared campaign to CRM contacts in `new` status with a complete name/email/phone and no suppression flag. It sends at most 20 during the initial phase, records the Resend message ID and status in Dynamics, and uses a stable idempotency key per contact. Service category recognition is not an additional send requirement.
 - The email includes a `mailto:` unsubscribe link and header; incoming requests must currently be handled manually and the matching contact marked suppressed in Dynamics. The signed unsubscribe endpoint is not wired into this campaign.
 - After each complete seven-day campaign week in which at least one sent email is confirmed delivered and every email in that week has complete delivery evidence, the next week's send cap grows by 10%, rounded up; the discovery target remains 10% above the send cap. Weekly counts are derived from Dynamics send timestamps and delivery statuses, so the increase stays at the current cap if delivery events are missing or a week is not healthy. Ramp tracking starts on 2026-12-03.
-- Resend's latest-event sync alone does not provide complete historical event counts, bounce type, reliable event timestamps or evidence of complete delivery. A `sent` status means the provider accepted the send request; it does not prove delivery.
+- Resend's latest-event sync alone does not provide complete historical event counts, reliable event timestamps or evidence of complete delivery. Bounces are classified from the event payload when Resend provides type/subtype/message; a bounce with no evidence is treated as permanent so a possibly dead address is not mailed again. A `sent` status means the provider accepted the send request; it does not prove delivery.
 - The daily email report shows today's new CRM contacts, all-time campaign totals, the full campaign contact list, recorded sends and the last delivery status stored in Dynamics. Missing delivery information is marked unknown, not zero. This is not a complete bounce/complaint/opt-out event report.
 - Search results and contact categories are not independently verified. Respect site restrictions and data minimization.
+
+## Email verification and suppression
+
+Before every campaign send, each candidate address is verified
+(`email_verification.py`) so sends are not wasted on dead or full
+mailboxes and domain quality is protected:
+
+1. **Syntax** — strict address validation.
+2. **MX** — recipient domain MX records via DNS-over-HTTPS
+   (dns.google), cached in-process for the run. No MX (including a
+   null MX) rejects the address; a failed DNS lookup only skips it
+   for this run.
+3. **SMTP probe** — `EHLO` + `MAIL FROM` + `RCPT TO` against the best
+   MX host, then `RSET`/`QUIT`; no message is sent. A second `RCPT`
+   with a random local part detects catch-all domains. Definitive
+   answers (user unknown, mailbox full) reject the address.
+   Timeouts are short (`EMAIL_SMTP_TIMEOUT`, default 5s, at most two
+   MX hosts) and results are cached per run.
+4. **Suppression list** — before sending, the address is checked
+   against every CRM campaign contact, not just its own row. Hard
+   bounce, mailbox full, user unknown, complaint and Resend
+   `suppressed` events, plus definitive pre-send verification
+   failures, mark the contact suppressed permanently: it never
+   receives mail again.
+5. **Soft bounces** — transient bounces pause the contact (3 days,
+   then 7 days) and allow at most 3 attempts in total; after that it
+   is suppressed permanently. State is encoded in the existing
+   `suppressionreason` column (`soft_bounce:count=N;next_retry=DATE;...`),
+   so no new CRM columns are needed, and retries use a fresh Resend
+   idempotency key. Re-running the status sync does not double-count
+   the same bounce.
+
+Role addresses (`info@`, `contato@`, ...) and catch-all domains are
+flagged with lower confidence, not rejected. Personal addresses
+(Gmail etc.) are welcome and never rejected for being personal —
+ServiceApp targets small entrepreneurs and private individuals — and
+there is no requirement that the email domain match the source
+website. Verification confidence is written to the CRM confidence
+column when a send starts.
+
+**GitHub Actions limitation:** hosted runners often cannot open
+outbound TCP port 25, and large providers (Gmail, Outlook, Yahoo)
+frequently refuse or greylist RCPT probes. Every such case is
+`unverified`: the address stays sendable with lower confidence and is
+never rejected on probe failure alone. The probe therefore catches
+dead/full mailboxes where the network allows it, while syntax, MX and
+the suppression list work everywhere. Set `EMAIL_SMTP_PROBE=0` to
+disable probing; `EMAIL_PROBE_FROM` / `EMAIL_PROBE_HELO` override the
+probe identity.
+
+The send log reports contacts rejected before send by reason and the
+verification outcome counts; the sync log and the daily report show
+suppressed, pre-send-rejected (by reason), soft-bounce-paused and
+bounced counts plus the bounce rate.
 
 ## Schedule
 
