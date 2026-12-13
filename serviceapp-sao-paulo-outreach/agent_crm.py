@@ -11,7 +11,7 @@ from campaign_reporting import campaign_contacts, campaign_stats, render_campaig
 import email_verification
 from email_verification import classify_bounce, verify_email, SOFT_BOUNCE_MAX_ATTEMPTS, SOFT_BOUNCE_PAUSE_DAYS
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
-RAMP_START=datetime.date(2026,12,3);MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com"
+RAMP_START=datetime.date(2026,12,3);MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com";DEFAULT_EMAIL_FROM="ServiceApp <info@mobile.serviceapp.mobi>"
 QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
 ROLE={"contato","contact","comercial","atendimento","vendas","info","orcamento","orçamento","servicos","service","administrativo","office","hello","suporte"}
 PERSONAL={"gmail.com","googlemail.com","hotmail.com","hotmail.com.br","outlook.com","outlook.com.br","yahoo.com","yahoo.com.br","icloud.com","me.com","live.com","live.com.br","msn.com","aol.com","proton.me","protonmail.com","bol.com.br","uol.com.br","terra.com.br","ig.com.br","globo.com","r7.com","zipmail.com.br"}
@@ -21,6 +21,8 @@ IGNORED_EMAIL_SUFFIXES=(".png",".jpg",".jpeg",".gif",".svg",".webp",".css",".js"
 GENERIC_TITLE_SEGMENTS={"home","início","inicio","contato","fale conosco","orçamento","orcamento","orçamento grátis","orcamento gratis","são paulo","sao paulo","sp","brasil","guiamais","solutudo","telelistas","getninjas","habitissimo","facebook","instagram","linkedin"}
 KNOWN_CATEGORIES={"elétrica","hidráulica","limpeza","reformas","ar-condicionado","jardinagem","montagem"}
 EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
+def email_from():
+ return os.getenv("EMAIL_FROM") or DEFAULT_EMAIL_FROM
 def base():
  u=os.getenv("DATAVERSE_URL","").strip().rstrip("/")
  if not u:raise RuntimeError("DATAVERSE_URL missing")
@@ -314,8 +316,8 @@ def collect():
  print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
  if failed and not searched:raise RuntimeError("All web searches failed; no results could be evaluated")
 def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None,reply_to=None):
- key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
- if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
+ key=os.getenv("RESEND_API_KEY");sender=email_from()
+ if not key:raise RuntimeError("RESEND_API_KEY missing")
  d={"from":sender,"to":[to],"subject":subj,"html":body}
  if text:d["text"]=text
  if reply_to:d["reply_to"]=reply_to
@@ -364,7 +366,7 @@ def reject_campaign(ids):
    rejected+=1
  print(f"Campaign rejected in CRM: {rejected}")
 def unsubscribe_url():
- sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1]
+ sender_email=parseaddr(email_from())[1]
  if not EMAIL.fullmatch(sender_email):raise RuntimeError("EMAIL_FROM must contain a valid mailbox")
  return "mailto:"+sender_email+"?subject="+quote("Remover meu email")
 
@@ -384,7 +386,7 @@ def render_email_text(name,category,unsubscribe,city="São Paulo"):
 
 def send_test_email():
  preview_url=unsubscribe_url()
- sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1] or None
+ sender_email=parseaddr(email_from())[1] or None
  resend(
   os.getenv("ADMIN_EMAIL"),
   "[Teste] " + render_campaign_subject("Empresa Exemplo","limpeza","São Paulo"),
@@ -396,7 +398,7 @@ def send_test_email():
 def send_campaign(ids=None):
  if not os.getenv("RESEND_API_KEY"):raise RuntimeError("RESEND_API_KEY missing")
  unsubscribe=unsubscribe_url()
- sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1] or None
+ sender_email=parseaddr(email_from())[1] or None
  daily_send_limit,_,healthy=campaign_limits()
  remaining=max(0,daily_send_limit-attempts_today(daily_send_limit))
  if not remaining:
