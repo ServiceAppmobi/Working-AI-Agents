@@ -177,26 +177,33 @@ class CampaignGuardTests(unittest.TestCase):
             agent_crm.collect()
 
     @patch.object(agent_crm.time, "sleep")
-    @patch.object(agent_crm, "has_mx", return_value=True)
+    @patch.object(agent_crm, "verify_email", side_effect=lambda email: (
+        {"sendable": False, "reason": "user_unknown", "status": "invalid", "confidence": 0.0,
+         "role": True, "personal": False, "catch_all": None, "smtp_code": 550, "detail": "user_unknown"}
+        if email.startswith("info@other.") else
+        {"sendable": True, "reason": "ok", "status": "unverified", "confidence": 0.65,
+         "role": False, "personal": False, "catch_all": None, "smtp_code": None, "detail": ""}))
     @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})
     @patch.object(agent_crm, "update")
     @patch.object(agent_crm, "attempts_today", return_value=0)
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
-    @patch.object(agent_crm, "campaign_leads")
-    def test_campaign_sends_deliverable_contacts_including_personal(self, leads, limits, attempts, update, send, mx, sleep):
+    @patch.object(agent_crm, "base", return_value="https://crm.example/api/data/v9.2")
+    @patch.object(agent_crm, "campaign_contacts")
+    def test_campaign_sends_deliverable_contacts_including_personal(self, leads, base, limits, attempts, update, send, verify, sleep):
         category = agent_crm.fld("category")
         suppressed = agent_crm.fld("suppressed")
+        status = agent_crm.fld("status")
         leads.return_value = [
-            {"leadid": "eligible", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", "telephone1": "11912345678", "websiteurl": "https://cleaning.example", category: "limpeza"},
-            {"leadid": "personal", "companyname": "Person", "emailaddress1": "person@gmail.com", "telephone1": "11912345678", "websiteurl": "https://person.example", category: "limpeza"},
-            {"leadid": "mismatch", "companyname": "Mismatch Co", "emailaddress1": "info@other.example", "telephone1": "11912345678", "websiteurl": "https://mismatch.example", category: "limpeza"},
-            {"leadid": "suppressed", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", "telephone1": "11912345678", "websiteurl": "https://suppressed.example", category: "limpeza", suppressed: True},
-            {"leadid": "unknown", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", "telephone1": "11912345678", "websiteurl": "https://unknown.example", category: "não verificada"},
-            {"leadid": "no-phone", "companyname": "No Phone Co", "emailaddress1": "info@nophone.example", category: "limpeza"},
+            {"leadid": "eligible", status: "new", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", "telephone1": "11912345678", "websiteurl": "https://cleaning.example", category: "limpeza"},
+            {"leadid": "personal", status: "new", "companyname": "Person", "emailaddress1": "person@gmail.com", "telephone1": "11912345678", "websiteurl": "https://person.example", category: "limpeza"},
+            {"leadid": "mismatch", status: "new", "companyname": "Mismatch Co", "emailaddress1": "info@other.example", "telephone1": "11912345678", "websiteurl": "https://mismatch.example", category: "limpeza"},
+            {"leadid": "suppressed", status: "new", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", "telephone1": "11912345678", "websiteurl": "https://suppressed.example", category: "limpeza", suppressed: True},
+            {"leadid": "unknown", status: "new", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", "telephone1": "11912345678", "websiteurl": "https://unknown.example", category: "não verificada"},
+            {"leadid": "no-phone", status: "new", "companyname": "No Phone Co", "emailaddress1": "info@nophone.example", category: "limpeza"},
         ]
         with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
             self.assertEqual(agent_crm.send_campaign(), 3)
-        leads.assert_called_once_with("new")
+        leads.assert_called_once_with(agent_crm.api, agent_crm.fld, "https://crm.example/api/data/v9.2")
         limits.assert_called_once_with()
         attempts.assert_called_once_with(20)
         self.assertEqual(send.call_count, 3)
@@ -206,13 +213,20 @@ class CampaignGuardTests(unittest.TestCase):
         )
         self.assertEqual(sleep.call_count, 2)
         self.assertEqual(send.call_args_list[0].kwargs["headers_extra"]["List-Unsubscribe"], "<mailto:sender@example.com?subject=Remover%20meu%20email>")
-        self.assertEqual(update.call_count, 6)
+        # 3 sends x (sending + sent) + 1 permanent suppression of the
+        # user-unknown address rejected before send.
+        self.assertEqual(update.call_count, 7)
+        suppression = [c for c in update.call_args_list if c.args[0] == "mismatch"]
+        self.assertEqual(len(suppression), 1)
+        self.assertTrue(suppression[0].args[1][suppressed])
+        self.assertIn("email.verification:user_unknown",
+                      suppression[0].args[1][agent_crm.fld("suppressionreason")])
         self.assertEqual(update.call_args_list[-1].args[1][agent_crm.fld("status")], "sent")
 
     @patch.object(agent_crm, "resend")
     @patch.object(agent_crm, "attempts_today", return_value=agent_crm.MAX_SEND)
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
-    @patch.object(agent_crm, "campaign_leads")
+    @patch.object(agent_crm, "campaign_contacts")
     def test_campaign_respects_daily_send_cap(self, leads, limits, attempts, send):
         with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "sender@example.com"}):
             self.assertEqual(agent_crm.send_campaign(), 0)
@@ -295,17 +309,33 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(candidates[0]["company"], "Hidráulica Silva")
 
     def test_sendable_email_gate(self):
-        with patch.object(agent_crm, "has_mx", return_value=True):
+        unverified = {"verdict": "unverified", "catch_all": None,
+                      "smtp_code": None, "detail": "smtp_unreachable:OSError"}
+        with patch.object(agent_crm.email_verification, "mx_hosts", return_value=["mx.empresa.com.br"]), \
+                patch.object(agent_crm.email_verification, "smtp_probe", return_value=unverified):
+            # SMTP probe unverified (e.g. port 25 blocked in Actions) must
+            # not reject an otherwise good address.
             self.assertEqual(agent_crm.sendable_email("contato@empresa.com.br", "https://www.empresa.com.br"), (True, "ok"))
             # Personal addresses are welcome (small entrepreneurs / private
             # individuals) and need no domain match with the source site.
             self.assertEqual(agent_crm.sendable_email("dono@gmail.com", "https://empresa.com.br"), (True, "ok"))
             self.assertEqual(agent_crm.sendable_email("maria@bol.com.br", "https://empresa.com.br"), (True, "ok"))
             self.assertEqual(agent_crm.sendable_email("noreply@empresa.com.br", "https://empresa.com.br")[1], "invalid")
-            self.assertEqual(agent_crm.sendable_email("contato@outra.com.br", "https://empresa.com.br")[1], "domain_mismatch")
-        with patch.object(agent_crm, "has_mx", return_value=False):
+            # No domain-must-match-website requirement (directory listings,
+            # small entrepreneurs): another business domain is fine.
+            self.assertEqual(agent_crm.sendable_email("contato@outra.com.br", "https://empresa.com.br"), (True, "ok"))
+        with patch.object(agent_crm.email_verification, "mx_hosts", return_value=[]):
             self.assertEqual(agent_crm.sendable_email("contato@empresa.com.br", "https://empresa.com.br")[1], "no_mx")
             self.assertEqual(agent_crm.sendable_email("dono@gmail.com", "https://empresa.com.br")[1], "no_mx")
+        with patch.object(agent_crm.email_verification, "mx_hosts", return_value=None):
+            self.assertEqual(agent_crm.sendable_email("contato@empresa.com.br", "https://empresa.com.br"),
+                             (False, "mx_unverified"))
+        for verdict in ("user_unknown", "mailbox_full"):
+            probe = {"verdict": verdict, "catch_all": None, "smtp_code": 550, "detail": verdict}
+            with patch.object(agent_crm.email_verification, "mx_hosts", return_value=["mx.empresa.com.br"]), \
+                    patch.object(agent_crm.email_verification, "smtp_probe", return_value=probe):
+                self.assertEqual(agent_crm.sendable_email("x@empresa.com.br", "https://empresa.com.br"),
+                                 (False, verdict))
 
     def test_personal_email_only_produces_candidate_with_lower_confidence(self):
         candidates = agent_crm.parse(
@@ -326,6 +356,94 @@ class CampaignGuardTests(unittest.TestCase):
             "Serviços de limpeza em São Paulo",
         )
         self.assertEqual(candidates, [])
+
+
+    def _sync_with(self, items, lead):
+        resp = Mock(status_code=200, ok=True)
+        resp.json.return_value = {"data": items, "has_more": False}
+        with patch.object(agent_crm.requests, "get", return_value=resp), \
+                patch.object(agent_crm, "api", return_value={"value": [lead]}), \
+                patch.object(agent_crm, "update") as update, \
+                patch.dict("os.environ", {"RESEND_API_KEY": "test-key"}):
+            agent_crm.sync()
+        return update
+
+    def test_resend_sync_hard_bounce_and_complaint_suppress_permanently(self):
+        for item in (
+            {"id": "msg-1", "last_event": "bounced",
+             "bounce": {"type": "Permanent", "subType": "NoEmail", "message": "User unknown"}},
+            {"id": "msg-1", "last_event": "bounced",
+             "bounce": {"type": "Transient", "subType": "MailboxFull", "message": "Mailbox full"}},
+            {"id": "msg-1", "last_event": "complained"},
+            {"id": "msg-1", "last_event": "suppressed"},
+        ):
+            update = self._sync_with([item], {"leadid": "lead-1"})
+            payload = update.call_args.args[1]
+            self.assertTrue(payload[agent_crm.fld("suppressed")], item)
+            self.assertEqual(payload[agent_crm.fld("status")], "suppressed", item)
+
+    def test_resend_sync_soft_bounce_pauses_then_suppresses_after_max_attempts(self):
+        item = {"id": "msg-soft", "last_event": "bounced",
+                "bounce": {"type": "Transient", "message": "421 try again later"}}
+        update = self._sync_with([item], {"leadid": "lead-1"})
+        payload = update.call_args.args[1]
+        self.assertFalse(payload[agent_crm.fld("suppressed")])
+        self.assertEqual(payload[agent_crm.fld("status")], "new")
+        self.assertEqual(payload[agent_crm.fld("deliverystatus")], "soft_bounced")
+        count, next_retry, last_id = agent_crm.soft_bounce_state(
+            {agent_crm.fld("suppressionreason"): payload[agent_crm.fld("suppressionreason")]})
+        self.assertEqual(count, 1)
+        self.assertEqual(last_id, "msg-soft")
+        self.assertGreater(next_retry.isoformat(), agent_crm.TODAY)
+        # Re-syncing the same bounce must not count it twice.
+        update = self._sync_with([item], {
+            "leadid": "lead-1",
+            agent_crm.fld("suppressionreason"): payload[agent_crm.fld("suppressionreason")]})
+        update.assert_not_called()
+        # Third soft bounce exhausts retries and suppresses permanently.
+        exhausted = {"leadid": "lead-1", agent_crm.fld("suppressionreason"):
+                     "soft_bounce:count=2;next_retry=2020-01-01;resendid=msg-old;reason=x"}
+        update = self._sync_with([item], exhausted)
+        payload = update.call_args.args[1]
+        self.assertTrue(payload[agent_crm.fld("suppressed")])
+        self.assertIn("soft_bounce_exhausted", payload[agent_crm.fld("suppressionreason")])
+
+    @patch.object(agent_crm.time, "sleep")
+    @patch.object(agent_crm, "verify_email", return_value={
+        "sendable": True, "reason": "ok", "status": "valid", "confidence": 0.95,
+        "role": False, "personal": False, "catch_all": False, "smtp_code": 250, "detail": ""})
+    @patch.object(agent_crm, "resend", return_value={"id": "retry-id"})
+    @patch.object(agent_crm, "update")
+    @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "base", return_value="https://crm.example/api/data/v9.2")
+    @patch.object(agent_crm, "campaign_contacts")
+    def test_send_skips_suppressed_elsewhere_and_soft_bounce_pause(
+            self, contacts, base, limits, attempts, update, send, verify, sleep):
+        status, suppressed = agent_crm.fld("status"), agent_crm.fld("suppressed")
+        reason = agent_crm.fld("suppressionreason")
+        row = lambda leadid, email, **extra: {
+            "leadid": leadid, "companyname": "Co", "emailaddress1": email,
+            "telephone1": "11912345678", "websiteurl": "https://empresa.example",
+            agent_crm.fld("category"): "limpeza", status: "new", **extra}
+        contacts.return_value = [
+            # Same address suppressed on another CRM row: never mail again.
+            row("dup", "contato@empresa.example"),
+            row("old", "contato@empresa.example", **{status: "suppressed", suppressed: True}),
+            # Soft bounce still in its pause window.
+            row("paused", "pausado@empresa.example", **{
+                "websiteurl": "https://empresa.example",
+                reason: "soft_bounce:count=1;next_retry=2999-01-01;resendid=m1;reason=x"}),
+            # Soft bounce pause over: retry with a fresh idempotency key.
+            row("retry", "retry@empresa.example", **{
+                reason: "soft_bounce:count=1;next_retry=2020-01-01;resendid=m2;reason=x"}),
+        ]
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key",
+                                       "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
+            self.assertEqual(agent_crm.send_campaign(), 1)
+        self.assertEqual(send.call_args.args[0], "retry@empresa.example")
+        self.assertEqual(send.call_args.kwargs["idempotency_key"],
+                         "serviceapp-prospect-retry-retry1")
 
     @patch.object(agent_crm, "update")
     @patch.object(agent_crm, "api", return_value={"value": [{"leadid": "lead-1"}]})

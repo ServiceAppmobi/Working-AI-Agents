@@ -82,13 +82,39 @@ def _sent_day(row, field):
         return ""
 
 
+def _reason(row, field):
+    return str(row.get(field("suppressionreason")) or "")
+
+
 def campaign_stats(contacts, field, day):
+    sent_total = sum(_sent(row, field) for row in contacts)
+    bounced = sum(
+        row.get(field("deliverystatus")) in ("bounced", "soft_bounced")
+        or _reason(row, field).startswith("email.bounced")
+        for row in contacts
+    )
+    rejected_by_reason = {}
+    for row in contacts:
+        reason = _reason(row, field)
+        if reason.startswith("email.verification:"):
+            key = reason.split(":", 1)[1].split(" ")[0].split(";")[0] or "unknown"
+            rejected_by_reason[key] = rejected_by_reason.get(key, 0) + 1
     return {
         "total": len(contacts),
         "new_today": sum(_found_day(row, field) == day for row in contacts),
-        "sent_total": sum(_sent(row, field) for row in contacts),
+        "sent_total": sent_total,
         "sent_today": sum(_sent(row, field) and _sent_day(row, field) == day for row in contacts),
         "with_email": sum(bool(row.get("emailaddress1")) for row in contacts),
+        # Suppression list: addresses that must never receive mail again
+        # (hard bounce, mailbox full, user unknown, complaint, Resend
+        # suppression, or definitive pre-send verification failure).
+        "suppressed": sum(bool(row.get(field("suppressed"))) for row in contacts),
+        "pre_send_rejected": sum(rejected_by_reason.values()),
+        "pre_send_rejected_by_reason": rejected_by_reason,
+        "soft_bounce_paused": sum(_reason(row, field).startswith("soft_bounce:") for row in contacts),
+        "bounced": bounced,
+        "complained": sum(row.get(field("deliverystatus")) == "complained" for row in contacts),
+        "bounce_rate": (bounced / sent_total) if sent_total else 0.0,
     }
 
 
@@ -164,6 +190,22 @@ def render_campaign_report(contacts, field, day, send_limit=20, discovery_limit=
         f'<strong>Total campaign contacts: {stats["total"]}</strong> | '
         f'With email: {stats["with_email"]}</p>'
         f'<p>Recorded sent today: {stats["sent_today"]} | Recorded sent total: {stats["sent_total"]}</p>'
+        '<h2>Email verification &amp; suppression</h2>'
+        f'<p>Suppressed, never mail again: {stats["suppressed"]} | '
+        f'Rejected before send by verification: {stats["pre_send_rejected"]}'
+        + (" (" + ", ".join(
+            f"{_text(reason)}: {count}"
+            for reason, count in sorted(stats["pre_send_rejected_by_reason"].items())
+        ) + ")" if stats["pre_send_rejected_by_reason"] else "")
+        + f' | Soft-bounce paused, retry later: {stats["soft_bounce_paused"]}</p>'
+        f'<p>Bounced: {stats["bounced"]} | Bounce rate: {stats["bounce_rate"]:.1%} '
+        f'of recorded sends | Complaints: {stats["complained"]}</p>'
+        '<p>Pre-send verification checks syntax, MX records and, where the '
+        'network allows it, an SMTP RCPT probe (no message sent). Addresses '
+        'that cannot be probed stay sendable as unverified; only definitive '
+        'failures (no MX, user unknown, mailbox full) are suppressed. '
+        'Bounce figures come from the last delivery status stored in CRM '
+        'and can be stale.</p>'
         f'<p>Current daily limits: {send_limit} sends / {discovery_limit} complete contacts; '
         f'completed healthy weeks: {healthy_weeks}</p>'
         '<p>This report covers contact collection and campaign sending. Counts include only this campaign. '

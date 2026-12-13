@@ -8,6 +8,8 @@ from municipalities import cities_for_day, mentions_city
 from campaign_template import render_campaign, render_campaign_subject, render_campaign_text
 from campaign_policy import completed_healthy_weeks, limits
 from campaign_reporting import campaign_contacts, campaign_stats, render_campaign_report
+import email_verification
+from email_verification import classify_bounce, verify_email, SOFT_BOUNCE_MAX_ATTEMPTS, SOFT_BOUNCE_PAUSE_DAYS
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
 RAMP_START=datetime.date(2026,12,3);MAX_SEND,MAX_DAILY=limits(0);RESEND="https://api.resend.com"
 QUERIES=["prestadores de serviços São Paulo eletricista encanador limpeza empresa contato email","empresa manutenção residencial São Paulo contato email prestador","serviços reformas São Paulo MEI contato comercial email","empresa limpeza São Paulo atendimento contato email","eletricista hidráulica São Paulo empresa contato telefone WhatsApp","pintor marceneiro gesseiro São Paulo empresa orçamento email","ar condicionado instalação manutenção São Paulo empresa contato email","jardinagem dedetização serviços São Paulo empresa contato comercial","montador móveis assistência técnica São Paulo empresa email","reformas construção pequenos reparos São Paulo prestador contato email"]
@@ -143,32 +145,62 @@ def domain_matches_source(e,url):
  host=(urlparse(url or "").hostname or "").lower().removeprefix("www.")
  domain=email_domain(e)
  return bool(host and domain and (domain==host or domain.endswith("."+host) or host.endswith("."+domain)))
-_MX_CACHE={}
 def has_mx(domain):
  """True/False when DNS answers, None when the lookup itself fails."""
- domain=(domain or "").strip().lower()
- if not domain:return False
- if domain in _MX_CACHE:return _MX_CACHE[domain]
- try:
-  r=requests.get("https://dns.google/resolve",params={"name":domain,"type":"MX"},timeout=8)
-  if r.status_code!=200:return None
-  answers=r.json().get("Answer") or []
-  result=any(a.get("type")==15 and str(a.get("data","")).strip() not in ("","0 .") for a in answers)
- except Exception:
-  return None
- _MX_CACHE[domain]=result
- return result
+ return email_verification.has_mx(domain)
+def verify_contact_email(e,source_url=""):
+ """Pre-send verification: syntax + MX (DNS-over-HTTPS) + SMTP RCPT probe.
+
+ Returns the email_verification result dict. Personal addresses (Gmail
+ etc.) are welcome: ServiceApp targets small entrepreneurs and private
+ individuals, who often have no company domain, and there is no
+ domain-must-match-website requirement: directory listings and small entrepreneurs often publish
+ an address on another domain, so source_url is kept only for logging
+ compatibility and never rejects an address. An unverified SMTP probe (e.g.
+ port 25 blocked in GitHub Actions) never rejects an address; only
+ definitive evidence (bad syntax, no MX, user unknown, mailbox full)
+ does. Role and catch-all addresses score lower confidence.
+ """
+ if not valid_contact_email(e):
+  return {"sendable":False,"reason":"invalid","status":"invalid","confidence":0.0,
+          "role":role_email(e),"personal":is_personal_email(e),"catch_all":None,
+          "smtp_code":None,"detail":""}
+ return verify_email(e)
 def sendable_email(e,source_url=""):
- """Deliverability gate: valid address with MX. Personal addresses (Gmail etc.)
- are welcome: ServiceApp targets small entrepreneurs and private individuals,
- who often have no company domain, so domain matching applies only to
- business addresses."""
- if not valid_contact_email(e):return False,"invalid"
- if source_url and not is_personal_email(e) and not domain_matches_source(e,source_url):return False,"domain_mismatch"
- mx=has_mx(email_domain(e))
- if mx is False:return False,"no_mx"
- if mx is None:return False,"mx_unverified"
- return True,"ok"
+ result=verify_contact_email(e,source_url)
+ return result["sendable"],result["reason"]
+# Reasons that permanently suppress an address (never mail it again).
+PERMANENT_REJECTION_REASONS={"invalid","invalid_syntax","no_mx","user_unknown","mailbox_full"}
+def soft_bounce_state(row):
+ """Parse soft-bounce bookkeeping stored in suppressionreason.
+
+ No extra CRM columns exist, so state is encoded as
+ "soft_bounce:count=N;next_retry=YYYY-MM-DD;resendid=ID;reason=...".
+ Returns (count, next_retry_date_or_None, last_bounce_resend_id).
+ """
+ reason=str(row.get(fld("suppressionreason")) or "")
+ if not reason.startswith("soft_bounce:"):return 0,None,""
+ count=0;next_retry=None;last_id=""
+ for part in reason.split(";"):
+  if part.startswith("soft_bounce:count="):
+   try:count=int(part.split("=",1)[1])
+   except ValueError:count=0
+  elif part.startswith("next_retry="):
+   try:next_retry=datetime.date.fromisoformat(part.split("=",1)[1][:10])
+   except ValueError:next_retry=None
+  elif part.startswith("resendid="):
+   last_id=part.split("=",1)[1]
+ return count,next_retry,last_id
+def suppression_set(rows):
+ """Normalized emails that must never receive mail again, from all CRM
+ campaign contacts (not just the candidate row itself)."""
+ suppressed=set()
+ for row in rows:
+  email=(row.get("emailaddress1") or "").strip().lower()
+  if not email:continue
+  if row.get(fld("suppressed")) or row.get(fld("status"))=="suppressed" or row.get(fld("deliverystatus")) in ("bounced","complained","suppressed"):
+   suppressed.add(email)
+ return suppressed
 def pick_best_email(emails,url):
  if not emails:return None
  host=(urlparse(url).hostname or "").lower().removeprefix("www.")
@@ -200,7 +232,7 @@ def getpage(url):
  except:return ""
 def parse(txt,url,title,snip):
  emails={e.lower().rstrip(".,;:") for e in EMAIL.findall(txt+" "+snip)}
- emails={e for e in emails if valid_contact_email(e) and (is_personal_email(e) or domain_matches_source(e,url))};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
+ emails={e for e in emails if valid_contact_email(e)};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
  words=("empresa","serviços","servicos","prestador","profissional","eletric","hidrául","hidraul","limpeza","reforma","manutenção","manutencao","constru");joined=(title+" "+snip+" "+txt[:3500]).lower()
  if not any(w in joined for w in words):return []
  categories={"elétrica":("eletricista","elétrica","eletrica"),"hidráulica":("encanador","hidráulica","hidraulica"),"limpeza":("limpeza","faxina"),"reformas":("reforma","pintor","pintura","construção"),"ar-condicionado":("ar-condicionado","ar condicionado","refrigeração"),"jardinagem":("jardinagem","jardineiro"),"montagem":("montador","montagem de móveis")}
@@ -303,6 +335,9 @@ def propose():
         f"New contacts today: {stats['new_today']}. Total campaign contacts: {stats['total']}. "
         f"Recorded sent today: {stats['sent_today']}; recorded sent total: {stats['sent_total']}. "
         f"Campaign emails recorded as sent today: {stats['sent_today']}. "
+        f"Suppressed (never mail again): {stats['suppressed']}; "
+        f"pre-send rejected: {stats['pre_send_rejected']}; "
+        f"bounced: {stats['bounced']} (bounce rate {stats['bounce_rate']:.1%} of recorded sends). "
         "See the HTML report for the full contact list.",
         idempotency_key="serviceapp-daily-report-"+TODAY+"-"+hashlib.sha256(body.encode("utf-8")).hexdigest()[:32],
         attachments=[{"filename":f"serviceapp-campaign-{TODAY}.html",
@@ -367,19 +402,48 @@ def send_campaign(ids=None):
  if not remaining:
   print(f"Campaign emails sent: 0 (daily cap {daily_send_limit} already reached)")
   return 0
- candidates=campaign_leads("new")
+ all_rows=campaign_contacts(api,fld,base())
+ suppressed_emails=suppression_set(all_rows)
+ candidates=[r for r in all_rows if r.get(fld("status"))=="new"]
  if ids is not None:
   selected=set(ids)
   candidates=[r for r in candidates if r["leadid"] in selected]
- candidates=[r for r in candidates
-             if not r.get(fld("suppressed"))
-             and complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1"))]
- eligible=[];skipped={}
+ eligible=[];skipped={};verification={}
+ today=datetime.date.fromisoformat(TODAY)
  for r in candidates:
-  ok,reason=sendable_email(r.get("emailaddress1"),r.get("websiteurl") or r.get(fld("sourceurl")) or "")
-  if ok:eligible.append(r)
-  else:skipped[reason]=skipped.get(reason,0)+1
- if skipped:print("Campaign contacts skipped by deliverability gate: "+", ".join(f"{k}={v}" for k,v in sorted(skipped.items())))
+  email=(r.get("emailaddress1") or "").strip().lower()
+  def skip(reason):
+   skipped[reason]=skipped.get(reason,0)+1
+   print(f"Campaign contact skipped before send: reason={reason}")
+  if not complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1")):
+   skip("incomplete_contact");continue
+  if r.get(fld("suppressed")) or email in suppressed_emails:
+   skip("suppressed");continue
+  soft_count,next_retry,_=soft_bounce_state(r)
+  if soft_count>=SOFT_BOUNCE_MAX_ATTEMPTS:
+   update(r["leadid"],{fld("suppressed"):True,fld("status"):"suppressed",
+    fld("suppressionreason"):truncate_utf16(f"email.soft_bounce_exhausted: {soft_count} attempts",200),
+    fld("deliverystatus"):"suppressed"})
+   skip("soft_bounce_exhausted");continue
+  if next_retry and today<next_retry:
+   skip("soft_bounce_pause");continue
+  result=verify_contact_email(r.get("emailaddress1"),r.get("websiteurl") or r.get(fld("sourceurl")) or "")
+  verification[result["status"]]=verification.get(result["status"],0)+1
+  if not result["sendable"]:
+   skip(result["reason"])
+   if result["reason"] in PERMANENT_REJECTION_REASONS:
+    # Definitive evidence: suppress permanently so the address is never
+    # verified or mailed again.
+    update(r["leadid"],{fld("suppressed"):True,fld("status"):"suppressed",
+     fld("suppressionreason"):truncate_utf16("email.verification:"+result["reason"]+(f" (SMTP {result['smtp_code']})" if result.get("smtp_code") else ""),200),
+     fld("deliverystatus"):"suppressed",fld("confidence"):0.0})
+   # mx_unverified and other transient outcomes stay "new" for a later run.
+   continue
+  r["_verification"]=result
+  r["_soft_bounce_count"]=soft_count
+  eligible.append(r)
+ if skipped:print("Campaign contacts rejected before send by reason: "+", ".join(f"{k}={v}" for k,v in sorted(skipped.items())))
+ if verification:print("Pre-send verification outcomes: "+", ".join(f"{k}={v}" for k,v in sorted(verification.items())))
  candidates=eligible
  sent=0;attempted=0
  for row in candidates[:remaining]:
@@ -389,20 +453,25 @@ def send_campaign(ids=None):
   attempted+=1
   lead_id=row["leadid"]
   timestamp=datetime.datetime.now(TZ).isoformat()
-  update(lead_id,{fld("status"):"sending",fld("lastsentat"):timestamp,fld("deliverystatus"):"sending"})
+  update(lead_id,{fld("status"):"sending",fld("lastsentat"):timestamp,fld("deliverystatus"):"sending",
+                  fld("confidence"):row["_verification"]["confidence"]})
   company_name=clean_company_name(row.get("companyname")) or "profissional"
   category=row.get(fld("category")) or "não verificada"
   city=row.get(fld("city")) or "São Paulo"
   subject=render_campaign_subject(company_name,category,city)
   body=render_email(company_name,category,unsubscribe,city=city)
   text_body=render_email_text(company_name,category,unsubscribe,city=city)
+  # A soft-bounce retry is a new attempt, so it needs a new idempotency
+  # key; reusing the first key would make Resend deduplicate the retry.
+  attempt=row.get("_soft_bounce_count",0)
+  idempotency_key="serviceapp-prospect-"+lead_id+(f"-retry{attempt}" if attempt else "")
   try:
    response=resend(
     row["emailaddress1"],
     subject,
     body,
     text_body,
-    idempotency_key="serviceapp-prospect-"+lead_id,
+    idempotency_key=idempotency_key,
     headers_extra={"List-Unsubscribe":"<"+unsubscribe+">"},
     reply_to=sender_email,
    )
@@ -449,16 +518,39 @@ def sync():
    if not resend_id or not event:continue
    try:
     safe_id=resend_id.replace("'","''")
-    leads=api("GET","/leads",params={"$filter":f"{fld('resendid')} eq '{safe_id}'","$select":"leadid,"+fld("status")+","+fld("suppressed"),"$top":"1"}).get("value",[])
+    leads=api("GET","/leads",params={"$filter":f"{fld('resendid')} eq '{safe_id}'","$select":"leadid,"+fld("status")+","+fld("suppressed")+","+fld("suppressionreason"),"$top":"1"}).get("value",[])
     if not leads:continue
-    lid=leads[0]["leadid"]
+    lead=leads[0];lid=lead["leadid"]
     events[event]=events.get(event,0)+1
-    if event in ("bounced","complained","suppressed"):
-     reason=item.get("bounce") or item.get("reason") or item.get("error") or ""
-     if isinstance(reason,dict):reason=reason.get("message") or reason.get("type") or ""
+    bounce=item.get("bounce") or item.get("reason") or item.get("error") or ""
+    classification=classify_bounce(event,bounce)
+    reason=bounce.get("message") or bounce.get("subType") or bounce.get("type") or "" if isinstance(bounce,dict) else bounce
+    if classification=="permanent":
+     # Hard bounce / mailbox full / user unknown / complaint / Resend
+     # suppression: never mail this address again.
      update(lid,{fld("suppressed"):True,fld("status"):"suppressed",fld("suppressionreason"):truncate_utf16("email."+event+(": "+str(reason)[:160] if reason else ""),200),fld("deliverystatus"):event})
+    elif classification=="soft":
+     count,_,last_id=soft_bounce_state(lead)
+     if last_id==resend_id:
+      continue  # this bounce was already recorded; sync is idempotent
+     count+=1
+     if count>=SOFT_BOUNCE_MAX_ATTEMPTS:
+      update(lid,{fld("suppressed"):True,fld("status"):"suppressed",
+       fld("suppressionreason"):truncate_utf16(f"email.soft_bounce_exhausted: {count} attempts"+(f"; {str(reason)[:100]}" if reason else ""),200),
+       fld("deliverystatus"):"suppressed"})
+     else:
+      pause=SOFT_BOUNCE_PAUSE_DAYS[min(count-1,len(SOFT_BOUNCE_PAUSE_DAYS)-1)]
+      next_retry=(datetime.date.fromisoformat(TODAY)+datetime.timedelta(days=pause)).isoformat()
+      encoded=f"soft_bounce:count={count};next_retry={next_retry};resendid={resend_id};reason={str(reason)[:80]}"
+      # Back to "new" so send_campaign retries it after the pause
+      # (pre-send gate enforces next_retry and the attempt cap).
+      update(lid,{fld("suppressed"):False,fld("status"):"new",
+       fld("suppressionreason"):truncate_utf16(encoded,200),fld("deliverystatus"):"soft_bounced"})
     elif event in ("delivered","opened","clicked"):
-     update(lid,{fld("deliverystatus"):"delivered"})
+     payload={fld("deliverystatus"):"delivered"}
+     if str(lead.get(fld("suppressionreason")) or "").startswith("soft_bounce:"):
+      payload[fld("suppressionreason")]=""
+     update(lid,payload)
     elif event in ("failed","delivery_delayed","sent"):
      update(lid,{fld("deliverystatus"):event})
     else:
@@ -472,6 +564,8 @@ def sync():
   cursor=next_cursor
  print(f"Resend email statuses synced into CRM: {n} (pages: {pages})")
  if events:print("Resend last_event counts (matched CRM contacts): "+", ".join(f"{k}={v}" for k,v in sorted(events.items())))
+ bounced=events.get("bounced",0);matched=sum(events.values())
+ if matched:print(f"Bounce rate in this sync: {bounced}/{matched} matched emails ({bounced/matched:.1%})")
 if __name__=="__main__":
  cmd=sys.argv[1] if len(sys.argv)>1 else ""
  if cmd=="send":send_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else None)
