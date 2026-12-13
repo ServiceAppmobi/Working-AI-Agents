@@ -159,9 +159,12 @@ def has_mx(domain):
  _MX_CACHE[domain]=result
  return result
 def sendable_email(e,source_url=""):
- """Deliverability gate: business domain, matching the company site, with MX."""
- if not valid_contact_email(e) or is_personal_email(e):return False,"personal_or_invalid"
- if source_url and not domain_matches_source(e,source_url):return False,"domain_mismatch"
+ """Deliverability gate: valid address with MX. Personal addresses (Gmail etc.)
+ are welcome: ServiceApp targets small entrepreneurs and private individuals,
+ who often have no company domain, so domain matching applies only to
+ business addresses."""
+ if not valid_contact_email(e):return False,"invalid"
+ if source_url and not is_personal_email(e) and not domain_matches_source(e,source_url):return False,"domain_mismatch"
  mx=has_mx(email_domain(e))
  if mx is False:return False,"no_mx"
  if mx is None:return False,"mx_unverified"
@@ -197,7 +200,7 @@ def getpage(url):
  except:return ""
 def parse(txt,url,title,snip):
  emails={e.lower().rstrip(".,;:") for e in EMAIL.findall(txt+" "+snip)}
- emails={e for e in emails if valid_contact_email(e) and not is_personal_email(e) and domain_matches_source(e,url)};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
+ emails={e for e in emails if valid_contact_email(e) and (is_personal_email(e) or domain_matches_source(e,url))};phones={normphone(p) for p in PHONE.findall(txt+" "+snip)};phones={p for p in phones if p}
  words=("empresa","serviços","servicos","prestador","profissional","eletric","hidrául","hidraul","limpeza","reforma","manutenção","manutencao","constru");joined=(title+" "+snip+" "+txt[:3500]).lower()
  if not any(w in joined for w in words):return []
  categories={"elétrica":("eletricista","elétrica","eletrica"),"hidráulica":("encanador","hidráulica","hidraulica"),"limpeza":("limpeza","faxina"),"reformas":("reforma","pintor","pintura","construção"),"ar-condicionado":("ar-condicionado","ar condicionado","refrigeração"),"jardinagem":("jardinagem","jardineiro"),"montagem":("montador","montagem de móveis")}
@@ -206,7 +209,7 @@ def parse(txt,url,title,snip):
  email=pick_best_email(emails,url);phone=sorted(phones)[0] if phones else None
  company=clean_company_name(title)
  if not complete_contact(company,email,phone):return []
- return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.9 if role_email(email) else 0.75}]
+ return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.9 if role_email(email) else 0.7 if is_personal_email(email) else 0.8}]
 def add(c):
  company=truncate_utf16(c.get("company"),100)
  email=truncate_utf16(c.get("email"),100)
