@@ -1,4 +1,4 @@
-"""Campaign limits with a 10% increase after each complete, healthy week."""
+"""Campaign limits: a hard cap of 20 sends per day, with no weekly ramp."""
 import datetime
 
 
@@ -42,10 +42,15 @@ def completed_healthy_weeks(contacts, field, start_date, today):
     return healthy_weeks
 
 
-def limits(completed_healthy_weeks):
+def limits(completed_healthy_weeks=0):
+    """Return the fixed (send, discovery) daily limits.
+
+    The send limit is a hard cap of 20 emails per day: it never rises
+    above 20, however many healthy weeks have completed. The discovery
+    target is likewise fixed at 22 complete contacts per day. The
+    healthy-week count is accepted (and validated) only so existing
+    callers/reporting can keep passing it; it does not affect limits.
+    """
     if completed_healthy_weeks < 0:
         raise ValueError("completed_healthy_weeks must be nonnegative")
-    send = 20
-    for _ in range(completed_healthy_weeks):
-        send = (send * 11 + 9) // 10
-    return send, (send * 11 + 9) // 10
+    return 20, 22
