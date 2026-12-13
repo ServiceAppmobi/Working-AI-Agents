@@ -30,7 +30,7 @@ Required:
 - DATAVERSE_CLIENT_SECRET — client secret
 - CRM_FIELD_PREFIX — set to `cr841_` for Hexagon DSD Ltd (include trailing underscore)
 - CRM_FIELD_CITY — optional override; defaults to `cr841_displayname` in this environment
-- TAVILY_API_KEY, RESEND_API_KEY, ADMIN_EMAIL, EMAIL_FROM
+- TAVILY_API_KEY, RESEND_API_KEY, ADMIN_EMAIL, EMAIL_FROM — set EMAIL_FROM to `ServiceApp <info@mobile.serviceapp.mobi>` for app-download outreach; this is also the code default when the secret is unset. The `mobile.serviceapp.mobi` subdomain must be verified in Resend (SPF/DKIM) before sending, otherwise Resend may reject the mail.
 - APP_PLAY_URL, APP_APPLE_URL
 
 Entra app must be configured for client-credentials access, created as a Dataverse application user, and assigned a security role permitting Lead create/read/update. Custom columns must exist before running; the agent does not create schema columns automatically.

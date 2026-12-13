@@ -16,6 +16,15 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertIn("mailto:sender@example.com?subject=Remover%20meu%20email", send.call_args.args[2])
         self.assertNotIn("/unsubscribe?token=preview", send.call_args.args[2])
 
+
+    @patch.object(agent_crm, "resend")
+    def test_preview_defaults_to_info_mobile_sender(self, send):
+        with patch.dict("os.environ", {"ADMIN_EMAIL": "admin@example.com"}, clear=True):
+            agent_crm.send_test_email()
+        self.assertIn("mailto:info@mobile.serviceapp.mobi?subject=Remover%20meu%20email", send.call_args.args[2])
+        self.assertEqual(send.call_args.kwargs["reply_to"], "info@mobile.serviceapp.mobi")
+        self.assertEqual(agent_crm.email_from(), "ServiceApp <info@mobile.serviceapp.mobi>")
+
     def test_render_email_falls_back_when_app_secrets_are_empty(self):
         with patch.dict("os.environ", {"LANDING_PAGE_URL": "", "APP_PLAY_URL": "", "APP_APPLE_URL": ""}):
             body = agent_crm.render_email("A", "limpeza", "mailto:sender@example.com?subject=Remover")
