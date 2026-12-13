@@ -18,12 +18,15 @@ class CampaignGuardTests(unittest.TestCase):
 
 
     @patch.object(agent_crm, "resend")
-    def test_preview_defaults_to_info_mobile_sender(self, send):
+    def test_preview_requires_email_from_secret(self, send):
+        # No code default sender: EMAIL_FROM secret is required (previous
+        # verified address until mobile.serviceapp.mobi is authenticated
+        # in Resend, then ServiceApp <info@mobile.serviceapp.mobi>).
+        self.assertFalse(hasattr(agent_crm, "DEFAULT_EMAIL_FROM"))
         with patch.dict("os.environ", {"ADMIN_EMAIL": "admin@example.com"}, clear=True):
-            agent_crm.send_test_email()
-        self.assertIn("mailto:info@mobile.serviceapp.mobi?subject=Remover%20meu%20email", send.call_args.args[2])
-        self.assertEqual(send.call_args.kwargs["reply_to"], "info@mobile.serviceapp.mobi")
-        self.assertEqual(agent_crm.email_from(), "ServiceApp <info@mobile.serviceapp.mobi>")
+            with self.assertRaisesRegex(RuntimeError, "EMAIL_FROM"):
+                agent_crm.send_test_email()
+        send.assert_not_called()
 
     def test_render_email_falls_back_when_app_secrets_are_empty(self):
         with patch.dict("os.environ", {"LANDING_PAGE_URL": "", "APP_PLAY_URL": "", "APP_APPLE_URL": ""}):
