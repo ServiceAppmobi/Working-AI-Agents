@@ -384,7 +384,7 @@ def send_campaign(ids=None):
  sent=0;attempted=0
  for row in candidates[:remaining]:
   if attempted:
-   delay=random.uniform(float(os.getenv("SEND_DELAY_MIN_SECONDS","45")),float(os.getenv("SEND_DELAY_MAX_SECONDS","120")))
+   delay=random.uniform(float(os.getenv("SEND_DELAY_MIN_SECONDS","60")),float(os.getenv("SEND_DELAY_MAX_SECONDS","60")))
    time.sleep(max(0,delay))
   attempted+=1
   lead_id=row["leadid"]
