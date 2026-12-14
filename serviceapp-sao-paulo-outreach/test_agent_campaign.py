@@ -476,3 +476,114 @@ class CampaignGuardTests(unittest.TestCase):
         for call in update.call_args_list:
             self.assertEqual(call.args[1][agent_crm.fld("deliverystatus")], "delivered")
 
+
+    @patch.object(agent_crm.requests, "post")
+    def test_resend_error_reports_provider_reason_and_sender_domain(self, post):
+        response = Mock(status_code=403, ok=False)
+        response.json.return_value = {
+            "name": "validation_error",
+            "message": "The mobile.serviceapp.mobi domain is not verified. "
+                       "Please, add and verify your domain.",
+        }
+        post.return_value = response
+        with patch.dict("os.environ", {
+                "RESEND_API_KEY": "test-key",
+                "EMAIL_FROM": ' "ServiceApp <info@mobile.serviceapp.mobi>" '}):
+            with self.assertRaises(agent_crm.ResendError) as ctx:
+                agent_crm.resend("empresa@example.com", "Subject", "<p>Body</p>")
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(ctx.exception.name, "validation_error")
+        self.assertIn("mobile.serviceapp.mobi domain is not verified", str(ctx.exception))
+        self.assertIn("sender domain: mobile.serviceapp.mobi", str(ctx.exception))
+        self.assertNotIn("test-key", str(ctx.exception))
+        # Surrounding whitespace/quotes copied into the secret are stripped.
+        self.assertEqual(post.call_args.kwargs["json"]["from"],
+                         "ServiceApp <info@mobile.serviceapp.mobi>")
+
+    def _campaign_leads(self, specs):
+        status = agent_crm.fld("status")
+        delivery = agent_crm.fld("deliverystatus")
+        category = agent_crm.fld("category")
+        return [{"leadid": lead_id, status: state, delivery: delivered,
+                 "companyname": "Empresa " + lead_id,
+                 "emailaddress1": lead_id + "@empresa.example",
+                 "telephone1": "11912345678",
+                 "websiteurl": "https://empresa.example", category: "limpeza"}
+                for lead_id, state, delivered in specs]
+
+    @patch.object(agent_crm.time, "sleep")
+    @patch.object(agent_crm, "verify_email", return_value={
+        "sendable": True, "reason": "ok", "status": "unverified",
+        "confidence": 0.65, "role": False, "personal": False,
+        "catch_all": None, "smtp_code": None, "detail": ""})
+    @patch.object(agent_crm, "resend", side_effect=agent_crm.ResendError(
+        403, "validation_error",
+        "Resend POST /emails failed (HTTP 403 validation_error): "
+        "The example.com domain is not verified. [sender domain: example.com]"))
+    @patch.object(agent_crm, "update")
+    @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "base", return_value="https://crm.example/api/data/v9.2")
+    @patch.object(agent_crm, "campaign_contacts")
+    def test_campaign_aborts_on_provider_403_without_burning_contacts(
+            self, leads, base, limits, attempts, update, send, verify, sleep):
+        leads.return_value = self._campaign_leads(
+            [("one", "new", "discovered"), ("two", "new", "discovered"),
+             ("three", "new", "discovered")])
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key",
+                                       "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
+            self.assertEqual(agent_crm.send_campaign(), 0)
+        # One attempt only: no 60s delays spent failing the whole batch.
+        self.assertEqual(send.call_count, 1)
+        sleep.assert_not_called()
+        # The attempted contact stays retryable and does not consume the cap.
+        last = update.call_args_list[-1]
+        self.assertEqual(last.args[0], "one")
+        self.assertEqual(last.args[1][agent_crm.fld("status")], "new")
+        self.assertIsNone(last.args[1][agent_crm.fld("lastsentat")])
+
+    @patch.object(agent_crm.time, "sleep")
+    @patch.object(agent_crm, "verify_email", return_value={
+        "sendable": True, "reason": "ok", "status": "unverified",
+        "confidence": 0.65, "role": False, "personal": False,
+        "catch_all": None, "smtp_code": None, "detail": ""})
+    @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})
+    @patch.object(agent_crm, "update")
+    @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "base", return_value="https://crm.example/api/data/v9.2")
+    @patch.object(agent_crm, "campaign_contacts")
+    def test_campaign_retries_failed_before_new_and_skips_unknown_delivery(
+            self, leads, base, limits, attempts, update, send, verify, sleep):
+        leads.return_value = self._campaign_leads(
+            [("new-one", "new", "discovered"),
+             ("failed-one", "failed", "failed"),
+             ("unknown-one", "failed", "unknown")])
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key",
+                                       "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
+            self.assertEqual(agent_crm.send_campaign(), 2)
+        self.assertEqual([call.args[0] for call in send.call_args_list],
+                         ["failed-one@empresa.example", "new-one@empresa.example"])
+
+    @patch.object(agent_crm.time, "sleep")
+    @patch.object(agent_crm, "verify_email", return_value={
+        "sendable": True, "reason": "ok", "status": "unverified",
+        "confidence": 0.65, "role": False, "personal": False,
+        "catch_all": None, "smtp_code": None, "detail": ""})
+    @patch.object(agent_crm, "resend", return_value={"id": "resend-message-id"})
+    @patch.object(agent_crm, "update")
+    @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "base", return_value="https://crm.example/api/data/v9.2")
+    @patch.object(agent_crm, "campaign_contacts")
+    def test_campaign_defers_sends_beyond_time_budget(
+            self, leads, base, limits, attempts, update, send, verify, sleep):
+        leads.return_value = self._campaign_leads(
+            [("one", "new", "discovered"), ("two", "new", "discovered"),
+             ("three", "new", "discovered")])
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key",
+                                       "EMAIL_FROM": "ServiceApp <sender@example.com>",
+                                       "SEND_TIME_BUDGET_SECONDS": "10"}):
+            self.assertEqual(agent_crm.send_campaign(), 1)
+        self.assertEqual(send.call_count, 1)
+        sleep.assert_not_called()
