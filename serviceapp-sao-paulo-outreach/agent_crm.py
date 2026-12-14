@@ -313,17 +313,43 @@ def collect():
  print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}, crm_skipped={crm_skipped}")
  print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
  if failed and not searched:raise RuntimeError("All web searches failed; no results could be evaluated")
+class ResendError(RuntimeError):
+ """Resend rejected the request; carries the HTTP status and error name."""
+ def __init__(self,status,name,message):
+  super().__init__(message);self.status=status;self.name=name
+# Provider-level rejections (bad/restricted key, unverified sender domain,
+# quota) fail identically for every recipient: abort the run instead of
+# burning the whole daily batch (and its 60s delays) on them.
+RESEND_PROVIDER_ERROR_STATUSES={401,403,429}
+def clean_sender(value):
+ value=(value or "").strip()
+ if len(value)>=2 and value[0]==value[-1] and value[0] in "\"'":value=value[1:-1].strip()
+ return value
+def sender_domain():
+ email=parseaddr(clean_sender(os.getenv("EMAIL_FROM")))[1]
+ return email.rsplit("@",1)[-1].lower() if "@" in email else "unknown"
 def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None,reply_to=None):
- key=os.getenv("RESEND_API_KEY");sender=os.getenv("EMAIL_FROM")
+ key=(os.getenv("RESEND_API_KEY") or "").strip();sender=clean_sender(os.getenv("EMAIL_FROM"))
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
  d={"from":sender,"to":[to],"subject":subj,"html":body}
  if text:d["text"]=text
  if reply_to:d["reply_to"]=reply_to
  if attachments:d["attachments"]=attachments
  if headers_extra:d["headers"]=headers_extra
- headers={"Authorization":"Bearer "+key}
+ headers={"Authorization":"Bearer "+key,"User-Agent":"ServiceApp-Outreach/1.0"}
  if idempotency_key:headers["Idempotency-Key"]=idempotency_key
- r=requests.post(RESEND+"/emails",headers=headers,json=d,timeout=30);r.raise_for_status();return r.json()
+ r=requests.post(RESEND+"/emails",headers=headers,json=d,timeout=30)
+ if not r.ok:
+  # Log Resend's own error name/message (never the API key): a bare
+  # "HTTP 403" does not say whether the sender domain is unverified,
+  # the key is restricted/suspended, or the quota is exhausted.
+  try:error=r.json()
+  except ValueError:error={}
+  if not isinstance(error,dict):error={}
+  name=str(error.get("name") or "unknown_error")[:80]
+  detail=str(error.get("message") or r.text or "Resend rejected the request").replace(key,"[redacted]")[:300]
+  raise ResendError(r.status_code,name,f"Resend POST /emails failed (HTTP {r.status_code} {name}): {detail} [sender domain: {sender_domain()}]")
+ return r.json()
 def propose():
  rows=campaign_contacts(api,fld,base())
  send_limit,discovery_limit,healthy=campaign_limits(rows)
@@ -364,7 +390,7 @@ def reject_campaign(ids):
    rejected+=1
  print(f"Campaign rejected in CRM: {rejected}")
 def unsubscribe_url():
- sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1]
+ sender_email=parseaddr(clean_sender(os.getenv("EMAIL_FROM")))[1]
  if not EMAIL.fullmatch(sender_email):raise RuntimeError("EMAIL_FROM must contain a valid mailbox")
  return "mailto:"+sender_email+"?subject="+quote("Remover meu email")
 
@@ -384,7 +410,7 @@ def render_email_text(name,category,unsubscribe,city="São Paulo"):
 
 def send_test_email():
  preview_url=unsubscribe_url()
- sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1] or None
+ sender_email=parseaddr(clean_sender(os.getenv("EMAIL_FROM")))[1] or None
  resend(
   os.getenv("ADMIN_EMAIL"),
   "[Teste] " + render_campaign_subject("Empresa Exemplo","limpeza","São Paulo"),
@@ -394,23 +420,44 @@ def send_test_email():
  )
  print("Test email sent only to ADMIN_EMAIL; no prospect emails sent.")
 def send_campaign(ids=None):
+ started=time.monotonic()
+ # Soft budget for verification + sends. 20 sends at the fixed 60s delay
+ # need ~19 minutes of delays alone, which exceeds the current workflow
+ # timeouts (send 15 min, collect+send+report 20 min); defer the rest to
+ # the next run instead of being cancelled mid-send. Raise
+ # SEND_TIME_BUDGET_SECONDS together with the workflow timeout-minutes
+ # to use the full 20/day cap in one run.
+ budget=float(os.getenv("SEND_TIME_BUDGET_SECONDS","720"))
  if not os.getenv("RESEND_API_KEY"):raise RuntimeError("RESEND_API_KEY missing")
  unsubscribe=unsubscribe_url()
- sender_email=parseaddr(os.getenv("EMAIL_FROM",""))[1] or None
+ sender_email=parseaddr(clean_sender(os.getenv("EMAIL_FROM")))[1] or None
  daily_send_limit,_,healthy=campaign_limits()
  remaining=max(0,daily_send_limit-attempts_today(daily_send_limit))
  if not remaining:
   print(f"Campaign emails sent: 0 (daily cap {daily_send_limit} already reached)")
   return 0
+ print(f"Campaign sender domain: {sender_domain()} (daily cap {daily_send_limit}, remaining today {remaining}, send time budget {budget:.0f}s)")
  all_rows=campaign_contacts(api,fld,base())
  suppressed_emails=suppression_set(all_rows)
- candidates=[r for r in all_rows if r.get(fld("status"))=="new"]
+ # "failed" contacts go first: they were selected by an earlier run and
+ # failed at the provider (e.g. HTTP 403 for the whole batch), so they
+ # must be retried once the configuration is fixed instead of being
+ # stranded forever. Unknown-delivery rows are excluded (duplicate risk).
+ candidates=([r for r in all_rows if r.get(fld("status"))=="failed" and r.get(fld("deliverystatus"))!="unknown"]
+             +[r for r in all_rows if r.get(fld("status"))=="new"])
  if ids is not None:
   selected=set(ids)
   candidates=[r for r in candidates if r["leadid"] in selected]
  eligible=[];skipped={};verification={}
  today=datetime.date.fromisoformat(TODAY)
  for r in candidates:
+  # Verify only as many contacts as can be sent today (plus replacements
+  # for rejected ones); the rest stay untouched for the next run instead
+  # of spending SMTP-probe time on the whole backlog up front.
+  if len(eligible)>=remaining:break
+  if eligible and time.monotonic()-started>budget/2:
+   print("Campaign verification time budget reached; remaining contacts deferred to the next run.")
+   break
   email=(r.get("emailaddress1") or "").strip().lower()
   def skip(reason):
    skipped[reason]=skipped.get(reason,0)+1
@@ -446,9 +493,12 @@ def send_campaign(ids=None):
  if verification:print("Pre-send verification outcomes: "+", ".join(f"{k}={v}" for k,v in sorted(verification.items())))
  candidates=eligible
  sent=0;attempted=0
- for row in candidates[:remaining]:
+ for index,row in enumerate(candidates[:remaining]):
   if attempted:
    delay=random.uniform(float(os.getenv("SEND_DELAY_MIN_SECONDS","60")),float(os.getenv("SEND_DELAY_MAX_SECONDS","60")))
+   if time.monotonic()-started+delay+30>budget:
+    print(f"Campaign send time budget ({budget:.0f}s) reached; deferring {len(candidates[:remaining])-index} eligible contact(s) to the next run (left untouched in CRM).")
+    break
    time.sleep(max(0,delay))
   attempted+=1
   lead_id=row["leadid"]
@@ -475,6 +525,16 @@ def send_campaign(ids=None):
     headers_extra={"List-Unsubscribe":"<"+unsubscribe+">"},
     reply_to=sender_email,
    )
+  except ResendError as exc:
+   if exc.status in RESEND_PROVIDER_ERROR_STATUSES:
+    # Not this contact's fault: leave it retryable (and do not consume
+    # today's cap) and stop; every further send would fail the same way.
+    update(lead_id,{fld("status"):"new",fld("deliverystatus"):"new",fld("lastsentat"):None})
+    print(f"Campaign send aborted: provider-level Resend rejection affects every recipient ({exc}); contact left as new for retry after the sender/API-key configuration is fixed, remaining contacts not attempted.")
+    break
+   update(lead_id,{fld("status"):"failed",fld("deliverystatus"):"failed"})
+   print(f"Campaign send failed for one CRM contact ({exc}); status marked failed.")
+   continue
   except requests.RequestException as exc:
    update(lead_id,{fld("status"):"failed",fld("deliverystatus"):"failed"})
    status=getattr(getattr(exc,"response",None),"status_code",None)

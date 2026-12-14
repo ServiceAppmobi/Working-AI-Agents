@@ -32,6 +32,9 @@ Required:
 - CRM_FIELD_CITY — optional override; defaults to `cr841_displayname` in this environment
 - TAVILY_API_KEY, RESEND_API_KEY, ADMIN_EMAIL, EMAIL_FROM — EMAIL_FROM is a required secret; there is no code default sender. For the next 2-3 days, until `mobile.serviceapp.mobi` is authenticated in Resend (SPF/DKIM), keep the previous, verified sender address in the EMAIL_FROM secret. Once `mobile.serviceapp.mobi` is authenticated in Resend, set EMAIL_FROM to `ServiceApp <info@mobile.serviceapp.mobi>`.
 - APP_PLAY_URL, APP_APPLE_URL
+- SEND_TIME_BUDGET_SECONDS — optional soft budget for pre-send verification plus sending in one run (default 720). Twenty sends at the fixed 60-second delay need about 19 minutes of delays alone, so the full 20/day cap in one run also needs workflow `timeout-minutes` above that (collect+send+report: 45; send-only: 30) and a matching budget (for example 1800 / 1500). Without that, contacts beyond the budget are deferred untouched to the next run instead of the job being cancelled mid-send.
+
+Resend rejections are logged with the provider error name and message plus the sender domain (never the API key). Provider-level rejections (HTTP 401/403/429 — bad or restricted key, unverified sender domain, quota) abort the run after the first attempt and leave the contact as `new` for retry; they do not mark the batch `failed`. Contacts left `failed` by earlier provider errors are retried before new contacts (unknown-delivery rows excluded).
 
 Entra app must be configured for client-credentials access, created as a Dataverse application user, and assigned a security role permitting Lead create/read/update. Custom columns must exist before running; the agent does not create schema columns automatically.
 
