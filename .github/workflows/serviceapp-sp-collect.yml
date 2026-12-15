@@ -16,7 +16,7 @@ concurrency:
 jobs:
   collect-propose:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,6 +50,7 @@ jobs:
           LANDING_PAGE_URL: ${{ secrets.LANDING_PAGE_URL }}
           APP_PLAY_URL: ${{ secrets.APP_PLAY_URL }}
           APP_APPLE_URL: ${{ secrets.APP_APPLE_URL }}
+          SEND_TIME_BUDGET_SECONDS: "1800"
         run: python serviceapp-sao-paulo-outreach/agent_crm.py send
       - name: Email full contact report to owner
         if: always()
