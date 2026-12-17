@@ -207,9 +207,10 @@ def pick_best_email(emails,url):
  def score(e):
   local,domain=e.split("@",1)
   same_domain=1 if host and (domain==host or domain.endswith("."+host) or host.endswith("."+domain)) else 0
-  not_personal=0 if domain in PERSONAL else 1
-  is_role=1 if any(x in re.sub("[^a-z]","",local) for x in ROLE) else 0
-  return (-same_domain,-not_personal,-is_role,e)
+  is_role=any(x in re.sub("[^a-z]","",local) for x in ROLE)
+  # Prefer owner/personal mailbox, then named company mailbox, role last.
+  rank=2 if is_role and domain not in PERSONAL else 0 if domain in PERSONAL else 1
+  return (rank,-same_domain,e)
  return sorted(emails,key=score)[0]
 def clean_company_name(title):
  text=re.sub(r"\s+"," ",(title or "")).strip()
@@ -241,7 +242,7 @@ def parse(txt,url,title,snip):
  email=pick_best_email(emails,url);phone=sorted(phones)[0] if phones else None
  company=clean_company_name(title)
  if not complete_contact(company,email,phone):return []
- return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.9 if role_email(email) else 0.7 if is_personal_email(email) else 0.8}]
+ return [{"email":email,"phone":phone,"whatsapp":whats,"company":company,"category":matched[0] if len(matched)==1 else "não verificada","source":url,"confidence":0.9 if is_personal_email(email) else 0.6 if role_email(email) else 0.8}]
 def add(c):
  company=truncate_utf16(c.get("company"),100)
  email=truncate_utf16(c.get("email"),100)
@@ -328,8 +329,15 @@ def clean_sender(value):
 def sender_domain():
  email=parseaddr(clean_sender(os.getenv("EMAIL_FROM")))[1]
  return email.rsplit("@",1)[-1].lower() if "@" in email else "unknown"
+def personal_sender():
+ # Personal PT sender name; mailbox unchanged (verified domain).
+ raw=clean_sender(os.getenv("EMAIL_FROM"));name,mailbox=parseaddr(raw)
+ if not EMAIL.fullmatch(mailbox or ""):return raw
+ display=(os.getenv("EMAIL_FROM_NAME") or "Pawel da ServiceApp").strip()
+ return f"{display} <{mailbox}>"
 def resend(to,subj,body,text=None,idempotency_key=None,attachments=None,headers_extra=None,reply_to=None):
- key=(os.getenv("RESEND_API_KEY") or "").strip();sender=clean_sender(os.getenv("EMAIL_FROM"))
+ key=(os.getenv("RESEND_API_KEY") or "").strip();sender=personal_sender()
+ reply_to=reply_to or (os.getenv("EMAIL_REPLY_TO") or "").strip() or parseaddr(sender)[1] or None
  if not key or not sender:raise RuntimeError("RESEND_API_KEY/EMAIL_FROM missing")
  d={"from":sender,"to":[to],"subject":subj,"html":body}
  if text:d["text"]=text
@@ -491,7 +499,7 @@ def send_campaign(ids=None):
   eligible.append(r)
  if skipped:print("Campaign contacts rejected before send by reason: "+", ".join(f"{k}={v}" for k,v in sorted(skipped.items())))
  if verification:print("Pre-send verification outcomes: "+", ".join(f"{k}={v}" for k,v in sorted(verification.items())))
- candidates=eligible
+ candidates=sorted(eligible,key=lambda r:(2 if role_email(r.get('emailaddress1')) else 0 if is_personal_email(r.get('emailaddress1')) else 1,(r.get('emailaddress1') or '').lower()))
  sent=0;attempted=0
  for index,row in enumerate(candidates[:remaining]):
   if attempted:
