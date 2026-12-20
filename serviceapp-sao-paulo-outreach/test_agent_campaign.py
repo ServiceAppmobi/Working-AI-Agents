@@ -460,7 +460,7 @@ class CampaignGuardTests(unittest.TestCase):
     @patch.object(agent_crm, "update")
     @patch.object(agent_crm, "api", return_value={"value": [{"leadid": "lead-1"}]})
     @patch.object(agent_crm.requests, "get")
-    def test_resend_sync_marks_opened_and_clicked_as_delivered(self, get, api, update):
+    def test_resend_sync_preserves_opened_and_clicked_events(self, get, api, update):
         resp = Mock(status_code=200, ok=True)
         resp.json.return_value = {
             "data": [
@@ -473,8 +473,25 @@ class CampaignGuardTests(unittest.TestCase):
         with patch.dict("os.environ", {"RESEND_API_KEY": "test-key"}):
             agent_crm.sync()
         self.assertEqual(update.call_count, 2)
-        for call in update.call_args_list:
-            self.assertEqual(call.args[1][agent_crm.fld("deliverystatus")], "delivered")
+        self.assertEqual(
+            [call.args[1][agent_crm.fld("deliverystatus")] for call in update.call_args_list],
+            ["opened", "clicked"],
+        )
+
+    @patch.object(agent_crm, "update")
+    @patch.object(agent_crm, "api", return_value={"value": [{
+        "leadid": "lead-1", agent_crm.fld("deliverystatus"): "opened"}]})
+    @patch.object(agent_crm.requests, "get")
+    def test_resend_sync_does_not_downgrade_opened_to_delivered(self, get, api, update):
+        resp = Mock(status_code=200, ok=True)
+        resp.json.return_value = {
+            "data": [{"id": "msg-1", "last_event": "delivered"}],
+            "has_more": False,
+        }
+        get.return_value = resp
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-key"}):
+            agent_crm.sync()
+        update.assert_not_called()
 
 
     @patch.object(agent_crm.requests, "post")
