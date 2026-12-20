@@ -62,7 +62,7 @@ class TemplateTests(unittest.TestCase):
         )
         self.assertEqual(
             render_campaign_subject("Elétrica Silva", "não verificada", "Osasco"),
-            "Pedidos de clientes em Osasco para Elétrica Silva",
+            "Elétrica, posso te mostrar pedidos em Osasco?",
         )
 
     def test_rejects_non_https_links(self):
