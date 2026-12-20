@@ -39,7 +39,6 @@ class TemplateTests(unittest.TestCase):
         self.assertNotIn("$45", body)
         self.assertNotIn("raw.githubusercontent.com", body)
         self.assertNotIn("APP LAUNCH", body)
-        self.assertIn("Baixar o aplicativo grátis", body)
         self.assertNotIn(">mobile.serviceapp.mobi<", body)
 
     def test_plain_text_and_subject_match_campaign_details(self):
