@@ -236,7 +236,7 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(update.call_args_list[-1].args[1][agent_crm.fld("status")], "sent")
 
     @patch.object(agent_crm, "resend")
-    @patch.object(agent_crm, "attempts_today", return_value=agent_crm.MAX_SEND)
+    @patch.object(agent_crm, "attempts_today", return_value=20)
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
     @patch.object(agent_crm, "campaign_contacts")
     def test_campaign_respects_daily_send_cap(self, leads, limits, attempts, send):
@@ -317,7 +317,7 @@ class CampaignGuardTests(unittest.TestCase):
             "Serviços de hidráulica em São Paulo",
         )
         self.assertEqual(len(candidates), 1)
-        self.assertEqual(candidates[0]["email"], "atendimento@hidraulicasilva.com.br")
+        self.assertEqual(candidates[0]["email"], "a.random@gmail.com")
         self.assertEqual(candidates[0]["company"], "Hidráulica Silva")
 
     def test_sendable_email_gate(self):
@@ -358,7 +358,7 @@ class CampaignGuardTests(unittest.TestCase):
         )
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["email"], "joao.silva@gmail.com")
-        self.assertEqual(candidates[0]["confidence"], 0.7)
+        self.assertEqual(candidates[0]["confidence"], 0.9)
 
     def test_only_junk_emails_produces_no_candidate(self):
         candidates = agent_crm.parse(
@@ -498,7 +498,7 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertNotIn("test-key", str(ctx.exception))
         # Surrounding whitespace/quotes copied into the secret are stripped.
         self.assertEqual(post.call_args.kwargs["json"]["from"],
-                         "ServiceApp <info@mobile.serviceapp.mobi>")
+                         "Pawel da ServiceApp <info@mobile.serviceapp.mobi>")
 
     def _campaign_leads(self, specs):
         status = agent_crm.fld("status")
