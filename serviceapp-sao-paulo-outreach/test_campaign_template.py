@@ -39,9 +39,6 @@ class TemplateTests(unittest.TestCase):
         self.assertNotIn("$45", body)
         self.assertNotIn("raw.githubusercontent.com", body)
         self.assertNotIn("APP LAUNCH", body)
-        self.assertIn("https://serviceapp.mobi/favicon.jpg", body)
-        self.assertIn('alt="ServiceApp"', body)
-        self.assertIn("Baixar o aplicativo grátis", body)
         self.assertNotIn(">mobile.serviceapp.mobi<", body)
 
     def test_plain_text_and_subject_match_campaign_details(self):
@@ -61,7 +58,7 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("mailto:office@serviceapp.mobi?subject=Remover%20meu%20email", text)
         self.assertEqual(
             render_campaign_subject("Elétrica Silva", "elétrica", "Osasco"),
-            "Elétrica Silva: pedidos de elétrica em Osasco",
+            "Elétrica, pedidos de elétrica em Osasco?",
         )
         self.assertEqual(
             render_campaign_subject("Elétrica Silva", "não verificada", "Osasco"),

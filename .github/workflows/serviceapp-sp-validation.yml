@@ -1,5 +1,9 @@
 name: ServiceApp SP — validate agent
 on:
+  pull_request:
+    paths:
+      - "serviceapp-sao-paulo-outreach/**"
+      - ".github/workflows/serviceapp-sp-*.yml"
   push:
     paths:
       - "serviceapp-sao-paulo-outreach/**"
@@ -11,8 +15,8 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Syntax check
