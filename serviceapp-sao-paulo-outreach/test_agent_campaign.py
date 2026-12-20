@@ -349,7 +349,7 @@ class CampaignGuardTests(unittest.TestCase):
                 self.assertEqual(agent_crm.sendable_email("x@empresa.com.br", "https://empresa.com.br"),
                                  (False, verdict))
 
-    def test_personal_email_only_produces_candidate_with_lower_confidence(self):
+    def test_personal_email_only_produces_candidate_with_personal_priority_score(self):
         candidates = agent_crm.parse(
             "eletricista autonomo joao.silva@gmail.com (11) 91234-5678",
             "https://www.eletricistajoao.com.br/contato",
