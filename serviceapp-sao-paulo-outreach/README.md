@@ -126,3 +126,10 @@ The report and campaign preview do not need a web server or `APPROVAL_BASE_URL`.
 ## Migration status
 
 The existing Dataverse integration previously confirmed authentication and Lead read access. Verify all required fields and controlled create/update permissions before deploying this draft. The last delivery sync tested on 2026-12-03 returned Resend HTTP 401; sending may work independently, but event access remains unverified.
+
+
+### Resend engagement tracking
+
+The CRM sync stores Resend's actual latest event as sent, delivered, opened, or clicked; engagement is monotonic, so a later lower-level event cannot downgrade an opened/clicked contact. Hard bounces, complaints, and suppression remain higher priority and retain the existing permanent/soft-bounce handling.
+
+Open and click tracking are domain-level settings in Resend, not per-message fields in POST /emails. Confirm open_tracking and click_tracking are enabled for the exact sending domain in Resend → Domains → Configuration. Do not change these settings through the agent: the domain may also be used for other email types. Open tracking is approximate because privacy features and image blocking can prevent or proxy the tracking pixel; clicks require click tracking to be enabled. The current agent sync reads Resend's latest event only, not a complete historical event stream.
