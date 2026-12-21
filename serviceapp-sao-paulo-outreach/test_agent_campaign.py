@@ -604,3 +604,17 @@ class CampaignGuardTests(unittest.TestCase):
             self.assertEqual(agent_crm.send_campaign(), 1)
         self.assertEqual(send.call_count, 1)
         sleep.assert_not_called()
+
+    @patch.object(agent_crm.requests, "post")
+    def test_dataverse_token_is_reused_until_near_expiry(self, post):
+        agent_crm._TOKEN_CACHE.update({"identity": None, "value": None, "expires_at": 0.0})
+        response = Mock()
+        response.json.return_value = {"access_token": "cached-test-token", "expires_in": 3600}
+        post.return_value = response
+        env = {"DATAVERSE_TENANT_ID": "tenant", "DATAVERSE_CLIENT_ID": "client",
+               "DATAVERSE_CLIENT_SECRET": "secret", "DATAVERSE_URL": "https://org.example"}
+        with patch.dict("os.environ", env, clear=False), patch.object(agent_crm.time, "monotonic", side_effect=[100.0, 101.0]):
+            self.assertEqual(agent_crm.token(), "cached-test-token")
+            self.assertEqual(agent_crm.token(), "cached-test-token")
+        post.assert_called_once()
+        agent_crm._TOKEN_CACHE.update({"identity": None, "value": None, "expires_at": 0.0})
