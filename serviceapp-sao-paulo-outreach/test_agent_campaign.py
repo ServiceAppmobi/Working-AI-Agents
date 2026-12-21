@@ -58,6 +58,28 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(payload["websiteurl"], "https://cleaning.example/contact")
 
     @patch.object(agent_crm, "api")
+    def test_new_brazilian_mobile_is_saved_in_mobilephone_and_telephone1(self, api):
+        agent_crm.add({
+            "company": "Cleaning Co", "email": "comercial@cleaning.example",
+            "phone": "+5511912345678", "city": "Guarulhos", "category": "limpeza",
+            "source": "https://cleaning.example/contact", "whatsapp": False, "confidence": 0.65,
+        })
+        payload = api.call_args.args[2]
+        self.assertEqual(payload["telephone1"], "+5511912345678")
+        self.assertEqual(payload["mobilephone"], "+5511912345678")
+
+    @patch.object(agent_crm, "api")
+    def test_brazilian_landline_is_not_misclassified_as_mobile(self, api):
+        agent_crm.add({
+            "company": "Cleaning Co", "email": "comercial@cleaning.example",
+            "phone": "+551132345678", "city": "Guarulhos", "category": "limpeza",
+            "source": "https://cleaning.example/contact", "whatsapp": False, "confidence": 0.65,
+        })
+        payload = api.call_args.args[2]
+        self.assertEqual(payload["telephone1"], "+551132345678")
+        self.assertNotIn("mobilephone", payload)
+
+    @patch.object(agent_crm, "api")
     def test_new_contact_with_long_source_path_uses_origin_and_keeps_full_link(self, api):
         source = "https://cleaning.example/" + "a" * 100 + "?utm_source=directory"
         agent_crm.add({
