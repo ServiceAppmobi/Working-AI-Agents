@@ -125,10 +125,13 @@ def mx_hosts(domain):
         )
         if response.status_code != 200:
             return None
-        answers = response.json().get("Answer") or []
+        payload = response.json()
+        answers = payload.get("Answer") or []
+        dns_status = payload.get("Status")
     except Exception:
         return None
     hosts = []
+    null_mx = False
     for answer in answers:
         if answer.get("type") != 15:
             continue
@@ -138,15 +141,39 @@ def mx_hosts(domain):
             continue
         preference, host = parts
         host = host.rstrip(".").lower()
-        # "0 ." is a null MX (RFC 7505): the domain accepts no mail.
+        # "0 ." is an explicit null MX (RFC 7505): no mail accepted.
         if host in ("", "."):
-            hosts = []
+            null_mx = True
             break
         try:
             hosts.append((int(preference), host))
         except ValueError:
             continue
-    result = [host for _, host in sorted(hosts)]
+    if null_mx or dns_status == 3:  # explicit no-mail / NXDOMAIN
+        result = []
+    elif hosts:
+        result = [host for _, host in sorted(hosts)]
+    else:
+        # RFC 5321 implicit MX: if no MX exists, an address record for
+        # the domain itself may still identify its SMTP host.
+        result = []
+        for record_type in ("A", "AAAA"):
+            try:
+                fallback = requests.get(
+                    "https://dns.google/resolve",
+                    params={"name": domain, "type": record_type},
+                    timeout=8,
+                )
+                if fallback.status_code != 200:
+                    return None
+                data = fallback.json()
+                if data.get("Status") == 3:
+                    continue
+                if data.get("Answer"):
+                    result = [domain]
+                    break
+            except Exception:
+                return None
     _MX_CACHE[domain] = (time.monotonic() + _MX_TTL_SECONDS, result)
     return result
 
@@ -190,7 +217,11 @@ def classify_smtp_reply(code, message):
     if 400 <= code < 500:
         # Greylisting, rate limits, temporary local problems.
         return "temporary"
-    if code in (550, 551, 553):
+    # A bare 550/551/553 is not proof that the mailbox is absent:
+    # providers also use these codes for sender/IP/reputation policy.
+    # Reject only when the reply explicitly identifies a missing recipient
+    # (enhanced status 5.1.1 or a known unknown-user phrase).
+    if code in (550, 551, 553) and re.search(r"\b5\.1\.1\b", text):
         return "user_unknown"
     return "rejected"
 
@@ -314,7 +345,11 @@ def verify_email(email, smtp_factory=None):
     if probe["verdict"] in ("user_unknown", "mailbox_full"):
         return {**base, "reason": probe["verdict"]}
     if probe["verdict"] == "accepted" and probe.get("catch_all"):
-        status, confidence = "catch_all", 0.5
+        # Catch-all accepts arbitrary random recipients, so RCPT success
+        # cannot validate this particular mailbox. Hold it rather than
+        # spending a send on an unverified recipient.
+        return {**base, "sendable": False, "reason": "catch_all",
+                "status": "catch_all", "confidence": 0.25}
     elif probe["verdict"] == "accepted":
         status, confidence = "valid", 0.95
     else:
