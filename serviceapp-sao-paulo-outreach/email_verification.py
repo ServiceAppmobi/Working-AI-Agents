@@ -17,13 +17,13 @@ open outbound TCP port 25 (blocked/throttled by the platform and by many
 receiving servers), and large providers (Gmail, Outlook, Yahoo...) often
 refuse, greylist or answer RCPT probes unreliably. Every such case is
 reported as ``unverified`` and the address stays sendable with lower
-confidence -- it is never rejected on probe failure alone. Only a
-definitive SMTP answer (user unknown / mailbox full) rejects an address.
+confidence -- it is never rejected on probe failure alone. Catch-all
+domains are held because RCPT acceptance cannot validate a specific mailbox.
+Only definitive SMTP evidence (user unknown / mailbox full) is permanently rejected.
 
 Personal addresses (Gmail etc.) are welcome by design: ServiceApp targets
-small entrepreneurs and private individuals. Role addresses (info@,
-contato@, ...) and catch-all domains are flagged with lower confidence,
-not rejected.
+small entrepreneurs and private individuals. Role addresses (info@, contato@, ...) remain eligible with lower confidence.
+Catch-all domains are held from sending because mailbox existence is unprovable.
 
 Configuration (environment):
 - EMAIL_SMTP_PROBE=0        disable the SMTP probe (syntax + MX only)
@@ -317,8 +317,8 @@ def verify_email(email, smtp_factory=None):
     """Full pre-send verification.
 
     Returns a dict:
-      sendable   bool -- False only on definitive evidence
-      reason     ok | invalid_syntax | no_mx | mx_unverified |
+      sendable   bool -- False for definitive failures and catch-all domains
+      reason     ok | invalid_syntax | no_mx | mx_unverified | catch_all |
                  user_unknown | mailbox_full
       status     valid | catch_all | role | unverified | invalid
       confidence 0..1 (role/catch-all/personal/unverified score lower)
