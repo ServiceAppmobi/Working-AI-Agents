@@ -95,6 +95,32 @@ class MxTests(unittest.TestCase):
         with self._doh([{"type": 15, "data": "0 ."}]):
             self.assertEqual(ev.mx_hosts("null-mx.example"), [])
 
+    def test_implicit_mx_fallback_uses_domain_a_record(self):
+        mx = Mock(status_code=200)
+        mx.json.return_value = {"Status": 0}
+        a = Mock(status_code=200)
+        a.json.return_value = {"Status": 0, "Answer": [
+            {"type": 1, "data": "192.0.2.10"}
+        ]}
+        with patch.object(ev.requests, "get", side_effect=[mx, a]) as get:
+            self.assertEqual(ev.mx_hosts("implicit-mx.example"), ["implicit-mx.example"])
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(get.call_args_list[0].kwargs["params"]["type"], "MX")
+            self.assertEqual(get.call_args_list[1].kwargs["params"]["type"], "A")
+
+    def test_implicit_mx_fallback_uses_domain_aaaa_record(self):
+        mx = Mock(status_code=200)
+        mx.json.return_value = {"Status": 0}
+        a = Mock(status_code=200)
+        a.json.return_value = {"Status": 0, "Answer": []}
+        aaaa = Mock(status_code=200)
+        aaaa.json.return_value = {"Status": 0, "Answer": [
+            {"type": 28, "data": "2001:db8::10"}
+        ]}
+        with patch.object(ev.requests, "get", side_effect=[mx, a, aaaa]) as get:
+            self.assertEqual(ev.mx_hosts("implicit-v6.example"), ["implicit-v6.example"])
+            self.assertEqual(get.call_count, 3)
+
     def test_lookup_failure_is_unknown_not_no_mx(self):
         with patch.object(ev.requests, "get", side_effect=Exception("down")):
             self.assertIsNone(ev.mx_hosts("empresa.com.br"))
@@ -182,7 +208,7 @@ class VerifyEmailTests(unittest.TestCase):
         self.assertEqual(result["status"], "valid")
         self.assertEqual(result["confidence"], 0.95)
 
-    def test_role_and_catch_all_lower_confidence_not_rejected(self):
+    def test_role_remains_eligible_but_catch_all_is_held(self):
         result = self._verify("contato@empresa.com.br")
         self.assertTrue(result["sendable"])
         self.assertTrue(result["role"])
