@@ -245,6 +245,13 @@ def normphone(p):
  # This agent only sources São Paulo, Brazil prospects.
  if len(national) not in (10,11):return None
  return "+55"+national
+
+def is_mobile_phone(p):
+ """Brazilian mobile numbers have 11 national digits (2-digit area + 9-digit subscriber)."""
+ d="".join(ch for ch in str(p or "") if ch.isdigit())
+ if d.startswith("00"):d=d[2:]
+ national=d[2:] if d.startswith("55") else d
+ return len(national)==11
 def getpage(url):
  try:
   r=requests.get(url,timeout=12,headers={"User-Agent":"ServiceApp Outreach Research/1.0"});return r.text if r.status_code==200 and len(r.text)<1000000 else ""
@@ -270,6 +277,7 @@ def add(c):
  source=compact_source_url(c["source"])
  if not source or len(c["source"])>1800:raise ValueError("Source URL cannot be represented safely in CRM fields")
  p={"companyname":company,"emailaddress1":email,"telephone1":phone,"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":truncate_utf16("Public business source; review before outreach.\nOriginal source URL: "+c["source"],2000)}
+ if is_mobile_phone(phone):p["mobilephone"]=phone
  p.update({fld("city"):truncate_utf16(c["city"],100),fld("category"):truncate_utf16(c["category"],100),fld("sourceurl"):source,fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p)
 def web_search(query,max_results=10):
