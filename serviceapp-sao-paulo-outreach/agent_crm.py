@@ -20,7 +20,7 @@ IGNORED_EMAIL_DOMAINS={"sentry.io","wixpress.com","wix.com","wordpress.com","wor
 IGNORED_EMAIL_SUFFIXES=(".png",".jpg",".jpeg",".gif",".svg",".webp",".css",".js",".woff",".woff2",".ico",".pdf")
 GENERIC_TITLE_SEGMENTS={"home","início","inicio","contato","fale conosco","orçamento","orcamento","orçamento grátis","orcamento gratis","são paulo","sao paulo","sp","brasil","guiamais","solutudo","telelistas","getninjas","habitissimo","facebook","instagram","linkedin"}
 KNOWN_CATEGORIES={"elétrica","hidráulica","limpeza","reformas","ar-condicionado","jardinagem","montagem"}
-EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
+EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\\+?55|0055)?\\s*(?:\\(?\\d{2}\\)?\\s*)?(?:9?\\d{4})[- .]?\\d{4}")
 def base():
  u=os.getenv("DATAVERSE_URL","").strip().rstrip("/")
  if not u:raise RuntimeError("DATAVERSE_URL missing")
