@@ -645,3 +645,59 @@ class CampaignGuardTests(unittest.TestCase):
             self.assertEqual(agent_crm.token(), "cached-test-token")
         post.assert_called_once()
         agent_crm._TOKEN_CACHE.update({"identity": None, "value": None, "expires_at": 0.0})
+
+
+class CampaignBounceCircuitBreakerTests(unittest.TestCase):
+    @patch.object(agent_crm, "verify_email")
+    @patch.object(agent_crm, "resend")
+    @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "base", return_value="https://crm.example/api/data/v9.2")
+    @patch.object(agent_crm, "campaign_contacts")
+    def test_campaign_pauses_before_sending_when_two_bounces_are_recorded(
+        self, contacts, base, limits, attempts, send, verify
+    ):
+        status = agent_crm.fld("status")
+        resend_id = agent_crm.fld("resendid")
+        delivery = agent_crm.fld("deliverystatus")
+        suppressed = agent_crm.fld("suppressed")
+        reason = agent_crm.fld("suppressionreason")
+        contacts.return_value = [
+            {"leadid": "bounce-1", status: "suppressed", resend_id: "msg-1",
+             delivery: "bounced", suppressed: True, reason: "email.bounced: unknown user"},
+            {"leadid": "bounce-2", status: "suppressed", resend_id: "msg-2",
+             delivery: "bounced", suppressed: True, reason: "email.bounced: unknown user"},
+            {"leadid": "delivered-1", status: "sent", resend_id: "msg-3",
+             delivery: "delivered", suppressed: False},
+        ]
+        with patch.dict("os.environ", {
+            "RESEND_API_KEY": "test-key",
+            "EMAIL_FROM": "ServiceApp <sender@example.com>",
+        }):
+            self.assertEqual(agent_crm.send_campaign(), 0)
+        send.assert_not_called()
+        verify.assert_not_called()
+
+    @patch.object(agent_crm, "verify_email")
+    @patch.object(agent_crm, "resend")
+    @patch.object(agent_crm, "attempts_today", return_value=0)
+    @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
+    @patch.object(agent_crm, "base", return_value="https://crm.example/api/data/v9.2")
+    @patch.object(agent_crm, "campaign_contacts")
+    def test_campaign_pauses_when_prior_delivery_evidence_is_incomplete(
+        self, contacts, base, limits, attempts, send, verify
+    ):
+        status = agent_crm.fld("status")
+        resend_id = agent_crm.fld("resendid")
+        delivery = agent_crm.fld("deliverystatus")
+        contacts.return_value = [
+            {"leadid": "pending", status: "sent", resend_id: "msg-pending",
+             delivery: "sent"},
+        ]
+        with patch.dict("os.environ", {
+            "RESEND_API_KEY": "test-key",
+            "EMAIL_FROM": "ServiceApp <sender@example.com>",
+        }):
+            self.assertEqual(agent_crm.send_campaign(), 0)
+        send.assert_not_called()
+        verify.assert_not_called()
