@@ -48,7 +48,7 @@ class CampaignGuardTests(unittest.TestCase):
     def test_new_contact_keeps_original_source_in_description(self, api):
         source = "https://cleaning.example/contact?utm_source=directory"
         agent_crm.add({
-            "company": "Cleaning Co", "email": "comercial@cleaning.example", "phone": "11912345678", "city": "Guarulhos",
+            "company": "Cleaning Co", "email": "comercial@cleaning.example", "phone": "+5511912345678", "city": "Guarulhos",
             "category": "limpeza", "source": source, "whatsapp": False, "confidence": 0.65,
         })
         payload = api.call_args.args[2]
@@ -58,10 +58,37 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(payload["websiteurl"], "https://cleaning.example/contact")
 
     @patch.object(agent_crm, "api")
+    def test_new_brazilian_mobile_is_saved_in_mobilephone_and_telephone1(self, api):
+        agent_crm.add({
+            "company": "Cleaning Co", "email": "comercial@cleaning.example",
+            "phone": "+5511912345678", "city": "Guarulhos", "category": "limpeza",
+            "source": "https://cleaning.example/contact", "whatsapp": False, "confidence": 0.65,
+        })
+        payload = api.call_args.args[2]
+        self.assertEqual(payload["telephone1"], "+5511912345678")
+        self.assertEqual(payload["mobilephone"], "+5511912345678")
+
+    def test_mobile_classifier_requires_brazilian_mobile_ninth_digit(self):
+        self.assertTrue(agent_crm.is_mobile_phone("+5511912345678"))
+        self.assertFalse(agent_crm.is_mobile_phone("+5511812345678"))
+        self.assertFalse(agent_crm.is_mobile_phone("+551132345678"))
+
+    @patch.object(agent_crm, "api")
+    def test_brazilian_landline_is_not_misclassified_as_mobile(self, api):
+        agent_crm.add({
+            "company": "Cleaning Co", "email": "comercial@cleaning.example",
+            "phone": "+551132345678", "city": "Guarulhos", "category": "limpeza",
+            "source": "https://cleaning.example/contact", "whatsapp": False, "confidence": 0.65,
+        })
+        payload = api.call_args.args[2]
+        self.assertEqual(payload["telephone1"], "+551132345678")
+        self.assertNotIn("mobilephone", payload)
+
+    @patch.object(agent_crm, "api")
     def test_new_contact_with_long_source_path_uses_origin_and_keeps_full_link(self, api):
         source = "https://cleaning.example/" + "a" * 100 + "?utm_source=directory"
         agent_crm.add({
-            "company": "Cleaning Co", "email": "comercial@cleaning.example", "phone": "11912345678",
+            "company": "Cleaning Co", "email": "comercial@cleaning.example", "phone": "+5511912345678",
             "city": "Guarulhos", "category": "limpeza", "source": source, "whatsapp": False,
             "confidence": 0.65,
         })
@@ -109,7 +136,7 @@ class CampaignGuardTests(unittest.TestCase):
         )
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["email"], "comercial@cleaning.example")
-        self.assertEqual(candidates[0]["phone"], "11912345678")
+        self.assertEqual(candidates[0]["phone"], "+5511912345678")
         self.assertEqual(candidates[0]["category"], "limpeza")
 
     def test_candidate_without_phone_or_email_is_not_added(self):
@@ -148,7 +175,7 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertIn("invalid_source=1", output.getvalue())
         self.assertIn("incomplete_or_unrelated=1", output.getvalue())
         self.assertEqual(add.call_args.args[0]["company"], "Empresa B Guarulhos")
-        self.assertEqual(add.call_args.args[0]["phone"], "11912345678")
+        self.assertEqual(add.call_args.args[0]["phone"], "+5511912345678")
         self.assertEqual(add.call_args.args[0]["source"], "https://directory.example/" + "a" * 100)
         self.assertEqual(add.call_args.args[0]["email"], "comercial@empresa.example")
 
@@ -164,7 +191,7 @@ class CampaignGuardTests(unittest.TestCase):
         self, search, cities, limits, today, source, email, add, getpage
     ):
         today.return_value = [
-            {"companyname": "Existing", "emailaddress1": "existing@example.com", "telephone1": "11912345678"}
+            {"companyname": "Existing", "emailaddress1": "existing@example.com", "telephone1": "+5511912345678"}
         ] * 21
         search.side_effect = [
             [],
@@ -206,11 +233,11 @@ class CampaignGuardTests(unittest.TestCase):
         suppressed = agent_crm.fld("suppressed")
         status = agent_crm.fld("status")
         leads.return_value = [
-            {"leadid": "eligible", status: "new", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", "telephone1": "11912345678", "websiteurl": "https://cleaning.example", category: "limpeza"},
-            {"leadid": "personal", status: "new", "companyname": "Person", "emailaddress1": "person@gmail.com", "telephone1": "11912345678", "websiteurl": "https://person.example", category: "limpeza"},
-            {"leadid": "mismatch", status: "new", "companyname": "Mismatch Co", "emailaddress1": "info@other.example", "telephone1": "11912345678", "websiteurl": "https://mismatch.example", category: "limpeza"},
-            {"leadid": "suppressed", status: "new", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", "telephone1": "11912345678", "websiteurl": "https://suppressed.example", category: "limpeza", suppressed: True},
-            {"leadid": "unknown", status: "new", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", "telephone1": "11912345678", "websiteurl": "https://unknown.example", category: "não verificada"},
+            {"leadid": "eligible", status: "new", "companyname": "Cleaning Co", "emailaddress1": "comercial@cleaning.example", "telephone1": "+5511912345678", "websiteurl": "https://cleaning.example", category: "limpeza"},
+            {"leadid": "personal", status: "new", "companyname": "Person", "emailaddress1": "person@gmail.com", "telephone1": "+5511912345678", "websiteurl": "https://person.example", category: "limpeza"},
+            {"leadid": "mismatch", status: "new", "companyname": "Mismatch Co", "emailaddress1": "info@other.example", "telephone1": "+5511912345678", "websiteurl": "https://mismatch.example", category: "limpeza"},
+            {"leadid": "suppressed", status: "new", "companyname": "Suppressed Co", "emailaddress1": "info@suppressed.example", "telephone1": "+5511912345678", "websiteurl": "https://suppressed.example", category: "limpeza", suppressed: True},
+            {"leadid": "unknown", status: "new", "companyname": "Unknown Co", "emailaddress1": "contact@unknown.example", "telephone1": "+5511912345678", "websiteurl": "https://unknown.example", category: "não verificada"},
             {"leadid": "no-phone", status: "new", "companyname": "No Phone Co", "emailaddress1": "info@nophone.example", category: "limpeza"},
         ]
         with patch.dict("os.environ", {"RESEND_API_KEY": "test-key", "EMAIL_FROM": "ServiceApp <sender@example.com>"}):
@@ -264,7 +291,7 @@ class CampaignGuardTests(unittest.TestCase):
         # 98 ASCII chars + 2 emojis = 100 Python chars, but 102 UTF-16 code units
         emoji_title = "A" * 98 + "🔧⚡"
         agent_crm.add({
-            "company": emoji_title, "email": "comercial@cleaning.example", "phone": "11912345678",
+            "company": emoji_title, "email": "comercial@cleaning.example", "phone": "+5511912345678",
             "city": "Guarulhos", "category": "limpeza", "source": "https://cleaning.example",
             "whatsapp": False, "confidence": 0.65,
         })
@@ -436,7 +463,7 @@ class CampaignGuardTests(unittest.TestCase):
         reason = agent_crm.fld("suppressionreason")
         row = lambda leadid, email, **extra: {
             "leadid": leadid, "companyname": "Co", "emailaddress1": email,
-            "telephone1": "11912345678", "websiteurl": "https://empresa.example",
+            "telephone1": "+5511912345678", "websiteurl": "https://empresa.example",
             agent_crm.fld("category"): "limpeza", status: "new", **extra}
         contacts.return_value = [
             # Same address suppressed on another CRM row: never mail again.
@@ -524,7 +551,7 @@ class CampaignGuardTests(unittest.TestCase):
         return [{"leadid": lead_id, status: state, delivery: delivered,
                  "companyname": "Empresa " + lead_id,
                  "emailaddress1": lead_id + "@empresa.example",
-                 "telephone1": "11912345678",
+                 "telephone1": "+5511912345678",
                  "websiteurl": "https://empresa.example", category: "limpeza"}
                 for lead_id, state, delivered in specs]
 

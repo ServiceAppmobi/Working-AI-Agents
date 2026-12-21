@@ -20,7 +20,7 @@ IGNORED_EMAIL_DOMAINS={"sentry.io","wixpress.com","wix.com","wordpress.com","wor
 IGNORED_EMAIL_SUFFIXES=(".png",".jpg",".jpeg",".gif",".svg",".webp",".css",".js",".woff",".woff2",".ico",".pdf")
 GENERIC_TITLE_SEGMENTS={"home","início","inicio","contato","fale conosco","orçamento","orcamento","orçamento grátis","orcamento gratis","são paulo","sao paulo","sp","brasil","guiamais","solutudo","telelistas","getninjas","habitissimo","facebook","instagram","linkedin"}
 KNOWN_CATEGORIES={"elétrica","hidráulica","limpeza","reformas","ar-condicionado","jardinagem","montagem"}
-EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
+EMAIL=re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",re.I);PHONE=re.compile(r"(?:\+?55|0055)?\s*(?:\(?\d{2}\)?\s*)?(?:9?\d{4})[- .]?\d{4}")
 def base():
  u=os.getenv("DATAVERSE_URL","").strip().rstrip("/")
  if not u:raise RuntimeError("DATAVERSE_URL missing")
@@ -71,12 +71,13 @@ def test_crm():
     if str(logical).lower().startswith("new_cr841_"):custom.append(str(logical))
   meta_url=page.get("@odata.nextLink")
  expected={fld(x).lower() for x in ["city","category","sourceurl","whatsapppublic","status","discoveredat","confidence","suppressed","suppressionreason","deliverystatus","lastsentat","resendid"]}
+ expected.update({"telephone1","mobilephone"})
  missing=sorted(expected-actual)
  print(f"Lead metadata attributes read: {len(actual)}")
  print("ServiceApp custom columns detected: "+(", ".join(sorted(x for x in actual if x.startswith("new_cr841_"))) or "none"))
  print("Sample logical names: "+", ".join(sorted(actual)[:35]))
  if missing:raise RuntimeError("Expected columns not matched: "+", ".join(missing))
- print("All 12 ServiceApp Lead columns: OK")
+ print("All required ServiceApp Lead columns, including telephone1 and mobilephone: OK")
  print("No records created or emails sent.")
 def get_email(e):
  e=e.replace("'","''");return api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid,emailaddress1","$top":"1"}).get("value",[])
@@ -236,9 +237,22 @@ def clean_company_name(title):
 def complete_contact(company,email,phone):
  return bool((company or "").strip() and valid_contact_email(email) and normphone(phone))
 def normphone(p):
- d=re.sub("\\D","",p or "")
- if d.startswith("55"):d=d[2:]
- return d if 10<=len(d)<=11 else None
+ """Normalize a Brazilian outreach phone to E.164; reject ambiguous lengths."""
+ raw=(p or "").strip()
+ if not raw:return None
+ d="".join(ch for ch in raw if ch.isdigit())
+ if d.startswith("00"):d=d[2:]
+ national=d[2:] if d.startswith("55") else d
+ # This agent only sources São Paulo, Brazil prospects.
+ if len(national) not in (10,11):return None
+ return "+55"+national
+
+def is_mobile_phone(p):
+ """Brazilian mobile numbers have 11 national digits (2-digit area + 9-digit subscriber)."""
+ d="".join(ch for ch in str(p or "") if ch.isdigit())
+ if d.startswith("00"):d=d[2:]
+ national=d[2:] if d.startswith("55") else d
+ return len(national)==11 and national[2]=="9"
 def getpage(url):
  try:
   r=requests.get(url,timeout=12,headers={"User-Agent":"ServiceApp Outreach Research/1.0"});return r.text if r.status_code==200 and len(r.text)<1000000 else ""
@@ -264,6 +278,7 @@ def add(c):
  source=compact_source_url(c["source"])
  if not source or len(c["source"])>1800:raise ValueError("Source URL cannot be represented safely in CRM fields")
  p={"companyname":company,"emailaddress1":email,"telephone1":phone,"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":truncate_utf16("Public business source; review before outreach.\nOriginal source URL: "+c["source"],2000)}
+ if is_mobile_phone(phone):p["mobilephone"]=phone
  p.update({fld("city"):truncate_utf16(c["city"],100),fld("category"):truncate_utf16(c["category"],100),fld("sourceurl"):source,fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p)
 def web_search(query,max_results=10):
