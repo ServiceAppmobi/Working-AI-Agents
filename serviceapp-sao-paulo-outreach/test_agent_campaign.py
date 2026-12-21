@@ -648,7 +648,7 @@ class CampaignGuardTests(unittest.TestCase):
 
 
 class CampaignBounceCircuitBreakerTests(unittest.TestCase):
-    @patch.object(agent_crm, "verify_email")
+    @patch.object(agent_crm, "verify_contact_email")
     @patch.object(agent_crm, "resend")
     @patch.object(agent_crm, "attempts_today", return_value=0)
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
@@ -678,7 +678,7 @@ class CampaignBounceCircuitBreakerTests(unittest.TestCase):
         send.assert_not_called()
         verify.assert_not_called()
 
-    @patch.object(agent_crm, "verify_email")
+    @patch.object(agent_crm, "verify_contact_email")
     @patch.object(agent_crm, "resend")
     @patch.object(agent_crm, "attempts_today", return_value=0)
     @patch.object(agent_crm, "campaign_limits", return_value=(20, 22, 0))
