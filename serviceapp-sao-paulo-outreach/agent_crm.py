@@ -30,10 +30,22 @@ def fld(name):
  publisher=os.getenv("CRM_PUBLISHER_PREFIX","new_")
  logical=(os.getenv("CRM_FIELD_CITY") or prefix+"displayname") if name=="city" else prefix+"serviceapp"+name
  return logical if logical.startswith(publisher) else publisher+logical
+_TOKEN_CACHE={"identity":None,"value":None,"expires_at":0.0}
 def token():
  tenant=os.getenv("DATAVERSE_TENANT_ID");client=os.getenv("DATAVERSE_CLIENT_ID");secret=os.getenv("DATAVERSE_CLIENT_SECRET");org=os.getenv("DATAVERSE_URL","").rstrip("/")
  if not all([tenant,client,secret,org]):raise RuntimeError("Missing DATAVERSE_URL/TENANT_ID/CLIENT_ID/CLIENT_SECRET")
- r=requests.post(f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",data={"client_id":client,"client_secret":secret,"grant_type":"client_credentials","scope":org+"/.default"},timeout=30);r.raise_for_status();return r.json()["access_token"]
+ identity=(tenant,client,hashlib.sha256(secret.encode()).hexdigest(),org)
+ now=time.monotonic()
+ if _TOKEN_CACHE["identity"]==identity and _TOKEN_CACHE["value"] and now<_TOKEN_CACHE["expires_at"]:
+  return _TOKEN_CACHE["value"]
+ r=requests.post(f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",data={"client_id":client,"client_secret":secret,"grant_type":"client_credentials","scope":org+"/.default"},timeout=30);r.raise_for_status()
+ data=r.json();access_token=data["access_token"]
+ # Reuse the app-only token across Dataverse calls; refresh one minute early
+ # (or at 10% of shorter-lived tokens) to avoid expiry during a sync.
+ lifetime=max(0,int(data.get("expires_in",3600)))
+ refresh_margin=min(60,lifetime*0.1)
+ _TOKEN_CACHE.update({"identity":identity,"value":access_token,"expires_at":now+lifetime-refresh_margin})
+ return access_token
 def api(method,path,payload=None,params=None):
  h={"Authorization":"Bearer "+token(),"Accept":"application/json","OData-Version":"4.0","OData-MaxVersion":"4.0","Content-Type":"application/json"}
  r=requests.request(method,base()+path,headers=h,json=payload,params=params,timeout=45)
