@@ -4,7 +4,7 @@ Daily discovery for ServiceApp Email Campaign in the 39 municipalities of the Re
 
 ## CRM storage
 
-Leads are created in the Dynamics Lead entity using native fields (companyname, emailaddress1, telephone1, websiteurl, subject, description) plus custom columns below. Create these columns in the Lead table first; this environment uses publisher prefix `cr841_`. The City field is mapped to the existing logical column `cr841_displayname`; override with `CRM_FIELD_CITY` if needed. Set GitHub secret `CRM_FIELD_PREFIX` to `cr841_` (include trailing underscore).
+Leads are created in the Dynamics Lead entity using native fields (companyname, emailaddress1, telephone1, websiteurl, subject, description) plus custom columns below. The agent classifies São Paulo numbers using the Brazilian numbering plan: an 11-digit national number with a 9 as the first subscriber digit is mobile. Mobile numbers are written to both `telephone1` and the native Dynamics `mobilephone` field; 10-digit landlines remain in `telephone1` only. The CRM preflight (`test_crm`) verifies both native phone fields exist before the workflow proceeds. Create these columns in the Lead table first; this environment uses publisher prefix `cr841_`. The City field is mapped to the existing logical column `cr841_displayname`; override with `CRM_FIELD_CITY` if needed. Set GitHub secret `CRM_FIELD_PREFIX` to `cr841_` (include trailing underscore).
 
 | Suffix (prefix + suffix) | Type | Purpose |
 |---|---|---|
