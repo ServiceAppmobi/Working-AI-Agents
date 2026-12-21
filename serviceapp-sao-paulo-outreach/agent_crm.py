@@ -71,12 +71,13 @@ def test_crm():
     if str(logical).lower().startswith("new_cr841_"):custom.append(str(logical))
   meta_url=page.get("@odata.nextLink")
  expected={fld(x).lower() for x in ["city","category","sourceurl","whatsapppublic","status","discoveredat","confidence","suppressed","suppressionreason","deliverystatus","lastsentat","resendid"]}
+ expected.update({"telephone1","mobilephone"})
  missing=sorted(expected-actual)
  print(f"Lead metadata attributes read: {len(actual)}")
  print("ServiceApp custom columns detected: "+(", ".join(sorted(x for x in actual if x.startswith("new_cr841_"))) or "none"))
  print("Sample logical names: "+", ".join(sorted(actual)[:35]))
  if missing:raise RuntimeError("Expected columns not matched: "+", ".join(missing))
- print("All 12 ServiceApp Lead columns: OK")
+ print("All required ServiceApp Lead columns, including telephone1 and mobilephone: OK")
  print("No records created or emails sent.")
 def get_email(e):
  e=e.replace("'","''");return api("GET","/leads",params={"$filter":f"emailaddress1 eq '{e}'","$select":"leadid,emailaddress1","$top":"1"}).get("value",[])
@@ -251,7 +252,7 @@ def is_mobile_phone(p):
  d="".join(ch for ch in str(p or "") if ch.isdigit())
  if d.startswith("00"):d=d[2:]
  national=d[2:] if d.startswith("55") else d
- return len(national)==11
+ return len(national)==11 and national[2]=="9"
 def getpage(url):
  try:
   r=requests.get(url,timeout=12,headers={"User-Agent":"ServiceApp Outreach Research/1.0"});return r.text if r.status_code==200 and len(r.text)<1000000 else ""
