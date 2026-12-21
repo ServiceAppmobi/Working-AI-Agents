@@ -236,9 +236,15 @@ def clean_company_name(title):
 def complete_contact(company,email,phone):
  return bool((company or "").strip() and valid_contact_email(email) and normphone(phone))
 def normphone(p):
- d=re.sub("\\D","",p or "")
- if d.startswith("55"):d=d[2:]
- return d if 10<=len(d)<=11 else None
+ """Normalize a Brazilian outreach phone to E.164; reject ambiguous lengths."""
+ raw=(p or "").strip()
+ if not raw:return None
+ d=re.sub(r"\\D","",raw)
+ if d.startswith("00"):d=d[2:]
+ national=d[2:] if d.startswith("55") else d
+ # This agent only sources São Paulo, Brazil prospects.
+ if len(national) not in (10,11):return None
+ return "+55"+national
 def getpage(url):
  try:
   r=requests.get(url,timeout=12,headers={"User-Agent":"ServiceApp Outreach Research/1.0"});return r.text if r.status_code==200 and len(r.text)<1000000 else ""
