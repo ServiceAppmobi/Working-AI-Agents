@@ -586,7 +586,7 @@ def sync():
    if not resend_id or not event:continue
    try:
     safe_id=resend_id.replace("'","''")
-    leads=api("GET","/leads",params={"$filter":f"{fld('resendid')} eq '{safe_id}'","$select":"leadid,"+fld("status")+","+fld("suppressed")+","+fld("suppressionreason"),"$top":"1"}).get("value",[])
+    leads=api("GET","/leads",params={"$filter":f"{fld('resendid')} eq '{safe_id}'","$select":"leadid,"+fld("status")+","+fld("suppressed")+","+fld("suppressionreason")+","+fld("deliverystatus"),"$top":"1"}).get("value",[])
     if not leads:continue
     lead=leads[0];lid=lead["leadid"]
     events[event]=events.get(event,0)+1
@@ -614,13 +614,21 @@ def sync():
       # (pre-send gate enforces next_retry and the attempt cap).
       update(lid,{fld("suppressed"):False,fld("status"):"new",
        fld("suppressionreason"):truncate_utf16(encoded,200),fld("deliverystatus"):"soft_bounced"})
-    elif event in ("delivered","opened","clicked"):
-     payload={fld("deliverystatus"):"delivered"}
-     if str(lead.get(fld("suppressionreason")) or "").startswith("soft_bounce:"):
+    elif event in ("delivered","opened","clicked","failed","delivery_delayed","sent"):
+     # Engagement is a progression: later syncs must never downgrade an
+     # opened/clicked message to delivered/sent. Bounce/complaint handling
+     # above remains authoritative and can still suppress the contact.
+     incoming={"sent":1,"delivery_delayed":1,"failed":1,
+               "delivered":2,"opened":3,"clicked":4}[event]
+     current=str(lead.get(fld("deliverystatus")) or "").lower()
+     rank={"sent":1,"delivery_delayed":1,"failed":1,
+           "delivered":2,"opened":3,"clicked":4}
+     if rank.get(current,0)>incoming:
+      continue
+     payload={fld("deliverystatus"):event}
+     if event in ("delivered","opened","clicked") and str(lead.get(fld("suppressionreason")) or "").startswith("soft_bounce:"):
       payload[fld("suppressionreason")]=""
      update(lid,payload)
-    elif event in ("failed","delivery_delayed","sent"):
-     update(lid,{fld("deliverystatus"):event})
     else:
      continue
     n+=1
