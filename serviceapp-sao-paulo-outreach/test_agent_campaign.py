@@ -68,6 +68,11 @@ class CampaignGuardTests(unittest.TestCase):
         self.assertEqual(payload["telephone1"], "+5511912345678")
         self.assertEqual(payload["mobilephone"], "+5511912345678")
 
+    def test_mobile_classifier_requires_brazilian_mobile_ninth_digit(self):
+        self.assertTrue(agent_crm.is_mobile_phone("+5511912345678"))
+        self.assertFalse(agent_crm.is_mobile_phone("+5511812345678"))
+        self.assertFalse(agent_crm.is_mobile_phone("+551132345678"))
+
     @patch.object(agent_crm, "api")
     def test_brazilian_landline_is_not_misclassified_as_mobile(self, api):
         agent_crm.add({
