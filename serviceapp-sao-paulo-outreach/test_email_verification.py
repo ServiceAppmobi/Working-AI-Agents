@@ -143,6 +143,7 @@ class SmtpProbeTests(unittest.TestCase):
 
     def test_temporary_and_policy_replies_are_unverified(self):
         for reply in ((450, b"Greylisted, try again"), (554, b"Policy rejection"),
+                      (550, b"5.7.1 Sender IP blocked by policy"),
                       (421, b"Service unavailable")):
             ev._PROBE_CACHE.clear()
             fake = FakeSMTP({"contato@empresa.com.br": reply})
@@ -188,9 +189,10 @@ class VerifyEmailTests(unittest.TestCase):
         self.assertEqual(result["status"], "role")
         self.assertLessEqual(result["confidence"], 0.65)
         result = self._verify("info@empresa.com.br", probe=ok_probe(catch_all=True))
-        self.assertTrue(result["sendable"])
+        self.assertFalse(result["sendable"])
+        self.assertEqual(result["reason"], "catch_all")
         self.assertEqual(result["status"], "catch_all")
-        self.assertEqual(result["confidence"], 0.5)
+        self.assertEqual(result["confidence"], 0.25)
 
     def test_personal_address_never_rejected_for_being_personal(self):
         result = self._verify("joao.silva@gmail.com", hosts=("gmail-smtp-in.l.google.com",))
