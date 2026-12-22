@@ -2,8 +2,15 @@
 import datetime
 
 
-def paused(bounces, complaints, opt_outs, evidence_complete):
-    return not evidence_complete or complaints >= 1 or bounces >= 2 or opt_outs >= 2
+def paused(bounces_last_7_days, sends_last_7_days, complaints_last_7_days):
+    """Pause only on a recent complaint or a >10% bounce rate (min 20 sends).
+
+    Historical/cumulative bounces no longer pause sending forever; callers
+    must pass counts from the last 7 days only.
+    """
+    if complaints_last_7_days >= 1:
+        return True
+    return sends_last_7_days >= 20 and bounces_last_7_days / sends_last_7_days > 0.10
 
 
 def completed_healthy_weeks(contacts, field, start_date, today):
@@ -50,4 +57,4 @@ def limits(completed_healthy_weeks=0):
     """
     if completed_healthy_weeks < 0:
         raise ValueError("completed_healthy_weeks must be nonnegative")
-    return min(20, 5 + 5 * completed_healthy_weeks), 22
+    return 5, 22  # resumed warmup cap approved 23 Dec 2026

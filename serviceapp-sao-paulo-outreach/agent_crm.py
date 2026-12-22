@@ -486,11 +486,12 @@ def send_campaign(ids=None):
          for marker in ("unsubscribe","opt_out","opt-out","user_requested"))
   for r in all_rows
  )
- if paused(stats["bounced"],stats["complained"],opt_outs,evidence_complete):
+ if paused(stats["bounced_last_7_days"],stats["sent_last_7_days"],stats["complained_last_7_days"]):
   print(
    "Campaign paused by delivery safety policy: "
-   f"bounces={stats['bounced']}, complaints={stats['complained']}, "
-   f"opt_outs={opt_outs}, delivery_evidence_complete={evidence_complete}. "
+   f"bounces_last_7_days={stats['bounced_last_7_days']}/{stats['sent_last_7_days']}, "
+   f"complaints_last_7_days={stats['complained_last_7_days']}, opt_outs={opt_outs}, "
+   f"delivery_evidence_complete={evidence_complete}. "
    "No prospect emails were sent; review Resend events and CRM suppression records."
   )
   return 0

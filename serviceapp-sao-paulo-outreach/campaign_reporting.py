@@ -93,6 +93,22 @@ def campaign_stats(contacts, field, day):
         or _reason(row, field).startswith("email.bounced")
         for row in contacts
     )
+    try:
+        end_day = datetime.date.fromisoformat(day)
+    except ValueError:
+        end_day = None
+    def _in_last_7_days(row):
+        if end_day is None:
+            return False
+        sent_day = _sent_day(row, field)
+        if not sent_day:
+            return False
+        try:
+            sent_date = datetime.date.fromisoformat(sent_day)
+        except ValueError:
+            return False
+        return end_day - datetime.timedelta(days=6) <= sent_date <= end_day
+    recent = [row for row in contacts if _sent(row, field) and _in_last_7_days(row)]
     rejected_by_reason = {}
     for row in contacts:
         reason = _reason(row, field)
@@ -115,6 +131,15 @@ def campaign_stats(contacts, field, day):
         "bounced": bounced,
         "complained": sum(row.get(field("deliverystatus")) == "complained" for row in contacts),
         "bounce_rate": (bounced / sent_total) if sent_total else 0.0,
+        "sent_last_7_days": len(recent),
+        "bounced_last_7_days": sum(
+            row.get(field("deliverystatus")) in ("bounced", "soft_bounced")
+            or _reason(row, field).startswith("email.bounced")
+            for row in recent
+        ),
+        "complained_last_7_days": sum(
+            row.get(field("deliverystatus")) == "complained" for row in recent
+        ),
     }
 
 
