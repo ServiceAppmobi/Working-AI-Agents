@@ -6,7 +6,7 @@ from urllib.parse import urlparse,urlsplit,urlunsplit,quote
 import requests
 from municipalities import cities_for_day, mentions_city
 from campaign_template import render_campaign, render_campaign_subject, render_campaign_text
-from campaign_policy import completed_healthy_weeks, limits
+from campaign_policy import completed_healthy_weeks, limits, paused
 from campaign_reporting import campaign_contacts, campaign_stats, render_campaign_report
 import email_verification
 from email_verification import classify_bounce, verify_email, SOFT_BOUNCE_MAX_ATTEMPTS, SOFT_BOUNCE_PAUSE_DAYS
@@ -473,6 +473,27 @@ def send_campaign(ids=None):
   return 0
  print(f"Campaign sender domain: {sender_domain()} (daily cap {daily_send_limit}, remaining today {remaining}, send time budget {budget:.0f}s)")
  all_rows=campaign_contacts(api,fld,base())
+ delivery_complete={"delivered","opened","clicked","bounced","soft_bounced","complained","failed","suppressed"}
+ sent_rows=[r for r in all_rows if r.get(fld("resendid")) or r.get(fld("status")) in ("sent","sending")]
+ evidence_complete=all(
+  str(r.get(fld("deliverystatus")) or "").lower() in delivery_complete
+  for r in sent_rows
+ )
+ stats=campaign_stats(all_rows,fld,TODAY)
+ opt_outs=sum(
+  str(r.get(fld("deliverystatus")) or "").lower() in ("unsubscribed","opted_out","opt-out")
+  or any(marker in str(r.get(fld("suppressionreason")) or "").lower()
+         for marker in ("unsubscribe","opt_out","opt-out","user_requested"))
+  for r in all_rows
+ )
+ if paused(stats["bounced"],stats["complained"],opt_outs,evidence_complete):
+  print(
+   "Campaign paused by delivery safety policy: "
+   f"bounces={stats['bounced']}, complaints={stats['complained']}, "
+   f"opt_outs={opt_outs}, delivery_evidence_complete={evidence_complete}. "
+   "No prospect emails were sent; review Resend events and CRM suppression records."
+  )
+  return 0
  suppressed_emails=suppression_set(all_rows)
  # "failed" contacts go first: they were selected by an earlier run and
  # failed at the provider (e.g. HTTP 403 for the whole batch), so they
