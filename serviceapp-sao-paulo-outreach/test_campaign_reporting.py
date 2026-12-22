@@ -62,6 +62,7 @@ class ReportTests(unittest.TestCase):
             "total": 3, "new_today": 2, "sent_total": 2, "sent_today": 1, "with_email": 3,
             "suppressed": 0, "pre_send_rejected": 0, "pre_send_rejected_by_reason": {},
             "soft_bounce_paused": 0, "bounced": 0, "complained": 0, "bounce_rate": 0.0,
+            "sent_last_7_days": 1, "bounced_last_7_days": 0, "complained_last_7_days": 0,
         })
 
 
