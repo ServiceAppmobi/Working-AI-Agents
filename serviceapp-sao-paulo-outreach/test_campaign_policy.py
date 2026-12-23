@@ -45,7 +45,8 @@ class PolicyTests(unittest.TestCase):
 
     def test_stop_thresholds_last_7_days(self):
         self.assertFalse(paused(62, 0, 0))  # historical bounces alone do not pause
-        self.assertFalse(paused(2, 19, 0))  # below minimum sample
-        self.assertFalse(paused(2, 20, 0))  # exactly 10% does not pause
-        self.assertTrue(paused(3, 20, 0))  # >10% pauses
+        self.assertFalse(paused(5, 19, 0))  # below minimum sample
+        self.assertFalse(paused(4, 25, 0))  # 16% does not pause (23 Dec 2026 case)
+        self.assertFalse(paused(4, 20, 0))  # exactly 20% does not pause
+        self.assertTrue(paused(5, 20, 0))  # >20% pauses
         self.assertTrue(paused(0, 0, 1))  # complaint pauses

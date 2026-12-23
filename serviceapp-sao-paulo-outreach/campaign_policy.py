@@ -3,14 +3,15 @@ import datetime
 
 
 def paused(bounces_last_7_days, sends_last_7_days, complaints_last_7_days):
-    """Pause only on a recent complaint or a >10% bounce rate (min 20 sends).
+    """Pause only on a recent complaint or a >20% bounce rate (min 20 sends).
 
     Historical/cumulative bounces no longer pause sending forever; callers
-    must pass counts from the last 7 days only.
+    must pass counts from the last 7 days only. Threshold raised from 10%
+    to 20% on 23 Dec 2026 at Pawel's approval (4/25 = 16% had paused).
     """
     if complaints_last_7_days >= 1:
         return True
-    return sends_last_7_days >= 20 and bounces_last_7_days / sends_last_7_days > 0.10
+    return sends_last_7_days >= 20 and bounces_last_7_days / sends_last_7_days > 0.20
 
 
 def completed_healthy_weeks(contacts, field, start_date, today):
