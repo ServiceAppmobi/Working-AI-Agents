@@ -8,6 +8,10 @@ from municipalities import cities_for_day, mentions_city
 from campaign_template import render_campaign, render_campaign_subject, render_campaign_text
 from campaign_policy import completed_healthy_weeks, limits, paused
 from campaign_reporting import campaign_contacts, campaign_stats, render_campaign_report
+from learning_loop import (QUERY_MARKER, journal_lines, min_send_delay_seconds,
+                           order_candidates, order_queries, render_learning_html,
+                           render_learning_text, verification_gate, verification_tier,
+                           weights_and_journal)
 import email_verification
 from email_verification import classify_bounce, verify_email, SOFT_BOUNCE_MAX_ATTEMPTS, SOFT_BOUNCE_PAUSE_DAYS
 TZ=datetime.timezone(datetime.timedelta(hours=-3));TODAY=datetime.datetime.now(TZ).date().isoformat()
@@ -277,7 +281,7 @@ def add(c):
   raise ValueError("Campaign contacts require a name, email, and phone number")
  source=compact_source_url(c["source"])
  if not source or len(c["source"])>1800:raise ValueError("Source URL cannot be represented safely in CRM fields")
- p={"companyname":company,"emailaddress1":email,"telephone1":phone,"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":truncate_utf16("Public business source; review before outreach.\nOriginal source URL: "+c["source"],2000)}
+ p={"companyname":company,"emailaddress1":email,"telephone1":phone,"websiteurl":source,"subject":"ServiceApp São Paulo prospect","description":truncate_utf16("Public business source; review before outreach.\n"+(QUERY_MARKER+truncate_utf16(c.get("query"),300)+"\n" if c.get("query") else "")+"Original source URL: "+c["source"],2000)}
  if is_mobile_phone(phone):p["mobilephone"]=phone
  p.update({fld("city"):truncate_utf16(c["city"],100),fld("category"):truncate_utf16(c["category"],100),fld("sourceurl"):source,fld("whatsapppublic"):c["whatsapp"],fld("status"):"new",fld("discoveredat"):TODAY,fld("confidence"):c["confidence"],fld("suppressed"):False,fld("deliverystatus"):"discovered"})
  api("POST","/leads",p)
@@ -300,6 +304,16 @@ def web_search(query,max_results=10):
  return []
 def collect():
  send_limit,daily_limit,healthy=campaign_limits()
+ # Learning loop: order discovery queries by their 28-day CRM yield.
+ # Learning must never block collection, so any failure falls back to
+ # the plain rotation and is logged, not raised.
+ try:
+  learned_weights,learned_journal,_=weights_and_journal(campaign_contacts(api,fld,base()),fld,datetime.date.fromisoformat(TODAY))
+  for line in journal_lines(learned_journal):print(line)
+ except Exception as exc:
+  learned_weights={};print(f"Learning loop unavailable for collect (plain query rotation): {str(exc)[:150]}")
+ ordered_queries=order_queries(QUERIES,learned_weights.get("query",{}))
+ query_yield={}
  already_complete=sum(complete_contact(r.get("companyname"),r.get("emailaddress1"),r.get("telephone1")) for r in leads_today())
  limit=max(0,daily_limit-already_complete);n=0
  searched=failed=results=invalid_source=wrong_city=incomplete=duplicates=crm_skipped=0
@@ -308,7 +322,8 @@ def collect():
  for query_offset in (0,5):
   for index,city in enumerate(cities):
    if n>=limit:break
-   q=QUERIES[(datetime.date.fromisoformat(TODAY).toordinal()+index+query_offset)%len(QUERIES)].replace("São Paulo",city)
+   query_template=ordered_queries[(datetime.date.fromisoformat(TODAY).toordinal()+index+query_offset)%len(ordered_queries)]
+   q=query_template.replace("São Paulo",city)
    try:
     items=web_search(q+" "+city+" SP",max_results=10);searched+=1
    except Exception as e:
@@ -330,9 +345,9 @@ def collect():
     for c in candidates:
      if get_source(url) or (c["email"] and get_email(c["email"])):
       duplicates+=1;continue
-     c["city"]=city
+     c["city"]=city;c["query"]=query_template
      try:
-      add(c);n+=1
+      add(c);n+=1;query_yield[query_template]=query_yield.get(query_template,0)+1
      except RuntimeError as exc:
       if "Dataverse HTTP 400" in str(exc):
        crm_skipped+=1;print("CRM validation skip:",str(exc)[:180]);continue
@@ -340,6 +355,7 @@ def collect():
      if n>=limit:break
  print(f"Collection diagnostics: searches={searched}, search_failures={failed}, results={results}, invalid_source={invalid_source}, city_not_mentioned={wrong_city}, incomplete_or_unrelated={incomplete}, duplicates={duplicates}, crm_skipped={crm_skipped}")
  print(f"CRM leads collected: {n} complete contacts (already collected today: {already_complete}; daily target {daily_limit})")
+ print("LEARNING_RUN collect query_yield="+str(query_yield))
  if failed and not searched:raise RuntimeError("All web searches failed; no results could be evaluated")
 class ResendError(RuntimeError):
  """Resend rejected the request; carries the HTTP status and error name."""
@@ -389,7 +405,8 @@ def propose():
  rows=campaign_contacts(api,fld,base())
  send_limit,discovery_limit,healthy=campaign_limits(rows)
  stats=campaign_stats(rows,fld,TODAY)
- body=render_campaign_report(rows,fld,TODAY,send_limit,discovery_limit,healthy)
+ body=render_campaign_report(rows,fld,TODAY,send_limit,discovery_limit,healthy,
+        learning_html=render_learning_html(rows,fld,datetime.date.fromisoformat(TODAY)))
  recipient=os.getenv("ADMIN_EMAIL","").strip()
  if not EMAIL.fullmatch(recipient):raise RuntimeError("A valid ADMIN_EMAIL is required for the private campaign report")
  resend(recipient,f"ServiceApp: {stats['new_today']} new / {stats['total']} total contacts — {TODAY}",body,
@@ -399,7 +416,8 @@ def propose():
         f"Suppressed (never mail again): {stats['suppressed']}; "
         f"pre-send rejected: {stats['pre_send_rejected']}; "
         f"bounced: {stats['bounced']} (bounce rate {stats['bounce_rate']:.1%} of recorded sends). "
-        "See the HTML report for the full contact list.",
+        "See the HTML report for the full contact list, including the "
+        "learning-loop 7/28-day baselines and adaptation journal.",
         idempotency_key="serviceapp-daily-report-"+TODAY+"-"+hashlib.sha256(body.encode("utf-8")).hexdigest()[:32],
         attachments=[{"filename":f"serviceapp-campaign-{TODAY}.html",
                       "content":base64.b64encode(body.encode("utf-8")).decode("ascii"),
@@ -467,6 +485,7 @@ def send_campaign(ids=None):
  unsubscribe=unsubscribe_url()
  sender_email=parseaddr(clean_sender(os.getenv("EMAIL_FROM")))[1] or None
  daily_send_limit,_,healthy=campaign_limits()
+ daily_send_limit=min(daily_send_limit,20)  # hard cap: learning never raises it
  remaining=max(0,daily_send_limit-attempts_today(daily_send_limit))
  if not remaining:
   print(f"Campaign emails sent: 0 (daily cap {daily_send_limit} already reached)")
@@ -495,6 +514,10 @@ def send_campaign(ids=None):
    "No prospect emails were sent; review Resend events and CRM suppression records."
   )
   return 0
+ learned_weights,learned_journal,learned_base=weights_and_journal(all_rows,fld,datetime.date.fromisoformat(TODAY))
+ for line in journal_lines(learned_journal):print(line)
+ learn_tier,learn_tier_reason=verification_tier(learned_base)
+ print(f"Learning loop: verification tier {learn_tier} ({learn_tier_reason}); minimum send spacing {min_send_delay_seconds(learn_tier)}s")
  suppressed_emails=suppression_set(all_rows)
  # "failed" contacts go first: they were selected by an earlier run and
  # failed at the provider (e.g. HTTP 403 for the whole batch), so they
@@ -505,7 +528,7 @@ def send_campaign(ids=None):
  if ids is not None:
   selected=set(ids)
   candidates=[r for r in candidates if r["leadid"] in selected]
- eligible=[];skipped={};verification={}
+ eligible=[];skipped={};verification={};seen_emails=set()
  today=datetime.date.fromisoformat(TODAY)
  for r in candidates:
   # Verify only as many contacts as can be sent today (plus replacements
@@ -523,6 +546,9 @@ def send_campaign(ids=None):
    skip("incomplete_contact");continue
   if r.get(fld("suppressed")) or email in suppressed_emails:
    skip("suppressed");continue
+  if email in seen_emails:
+   skip("duplicate_email");continue
+  seen_emails.add(email)
   soft_count,next_retry,_=soft_bounce_state(r)
   if soft_count>=SOFT_BOUNCE_MAX_ATTEMPTS:
    update(r["leadid"],{fld("suppressed"):True,fld("status"):"suppressed",
@@ -533,6 +559,11 @@ def send_campaign(ids=None):
    skip("soft_bounce_pause");continue
   result=verify_contact_email(r.get("emailaddress1"),r.get("websiteurl") or r.get(fld("sourceurl")) or "")
   verification[result["status"]]=verification.get(result["status"],0)+1
+  gate_allowed,gate_reason=verification_gate(result,learn_tier)
+  if result["sendable"] and not gate_allowed:
+   # Learning hold, not a suppression: stays "new" and is reconsidered
+   # when the recent bounce rate (and tier) comes back down.
+   skip(gate_reason);continue
   if not result["sendable"]:
    skip(result["reason"])
    if result["reason"] in PERMANENT_REJECTION_REASONS:
@@ -548,11 +579,11 @@ def send_campaign(ids=None):
   eligible.append(r)
  if skipped:print("Campaign contacts rejected before send by reason: "+", ".join(f"{k}={v}" for k,v in sorted(skipped.items())))
  if verification:print("Pre-send verification outcomes: "+", ".join(f"{k}={v}" for k,v in sorted(verification.items())))
- candidates=sorted(eligible,key=lambda r:(2 if role_email(r.get('emailaddress1')) else 0 if is_personal_email(r.get('emailaddress1')) else 1,(r.get('emailaddress1') or '').lower()))
+ candidates=order_candidates(eligible,fld,learned_weights,is_personal_email,role_email)
  sent=0;attempted=0
  for index,row in enumerate(candidates[:remaining]):
   if attempted:
-   delay=random.uniform(float(os.getenv("SEND_DELAY_MIN_SECONDS","60")),float(os.getenv("SEND_DELAY_MAX_SECONDS","60")))
+   delay=max(min_send_delay_seconds(learn_tier),random.uniform(float(os.getenv("SEND_DELAY_MIN_SECONDS","60")),float(os.getenv("SEND_DELAY_MAX_SECONDS","60"))))
    if time.monotonic()-started+delay+30>budget:
     print(f"Campaign send time budget ({budget:.0f}s) reached; deferring {len(candidates[:remaining])-index} eligible contact(s) to the next run (left untouched in CRM).")
     break
@@ -691,10 +722,25 @@ def sync():
  if events:print("Resend last_event counts (matched CRM contacts): "+", ".join(f"{k}={v}" for k,v in sorted(events.items())))
  bounced=events.get("bounced",0);matched=sum(events.values())
  if matched:print(f"Bounce rate in this sync: {bounced}/{matched} matched emails ({bounced/matched:.1%})")
+def learning_weekly():
+ # Weekly learning report to the owner only; never sends to prospects.
+ rows=campaign_contacts(api,fld,base())
+ text=render_learning_text(rows,fld,datetime.date.fromisoformat(TODAY))
+ recipient=os.getenv("ADMIN_EMAIL","").strip()
+ if not EMAIL.fullmatch(recipient):raise RuntimeError("A valid ADMIN_EMAIL is required for the weekly learning report")
+ resend(recipient,f"ServiceApp: weekly learning report — {TODAY}",
+        "<pre style=\"white-space:pre-wrap\">"+text.replace("&","&amp;").replace("<","&lt;")+"</pre>",
+        text,
+        idempotency_key="serviceapp-learning-weekly-"+TODAY)
+ print("Weekly learning report sent to ADMIN_EMAIL only; no prospect emails sent.")
+def learning_report():
+ # Dry-run: print the learning journal/baselines, send nothing.
+ rows=campaign_contacts(api,fld,base())
+ print(render_learning_text(rows,fld,datetime.date.fromisoformat(TODAY)))
 if __name__=="__main__":
  cmd=sys.argv[1] if len(sys.argv)>1 else ""
  if cmd=="send":send_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else None)
  elif cmd=="approve-send":send_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else [])
  elif cmd=="reject":reject_campaign(sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else [])
  elif cmd=="test-email":send_test_email()
- else:{"test":test_crm,"collect":collect,"propose":propose,"sync":sync}.get(cmd,lambda:print("Usage test|collect|propose|send [ids]|approve-send ids|reject ids|sync"))()
+ else:{"test":test_crm,"collect":collect,"propose":propose,"sync":sync,"learning-weekly":learning_weekly,"learning-report":learning_report}.get(cmd,lambda:print("Usage test|collect|propose|send [ids]|approve-send ids|reject ids|sync|learning-weekly|learning-report"))()
