@@ -197,7 +197,7 @@ def _table(contacts, field):
     )
 
 
-def render_campaign_report(contacts, field, day, send_limit=20, discovery_limit=22, healthy_weeks=0):
+def render_campaign_report(contacts, field, day, send_limit=20, discovery_limit=22, healthy_weeks=0, learning_html=""):
     stats = campaign_stats(contacts, field, day)
     today = [row for row in contacts if _found_day(row, field) == day]
     previous = [row for row in contacts if _found_day(row, field) != day]
@@ -244,6 +244,7 @@ def render_campaign_report(contacts, field, day, send_limit=20, discovery_limit=
         + '<h2>New contacts today</h2><div class="table-wrap">' + _table(today, field)
         + '</div><h2>Earlier campaign contacts</h2><div class="table-wrap">'
         + _table(previous, field)
-        + '</div><p>The full report is also attached as an HTML file for local viewing. '
+        + '</div>' + learning_html
+        + '<p>The full report is also attached as an HTML file for local viewing. '
         'Keep this report private: it contains contact data.</p></main></body></html>'
     )

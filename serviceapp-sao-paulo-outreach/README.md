@@ -133,3 +133,43 @@ The existing Dataverse integration previously confirmed authentication and Lead 
 The CRM sync stores Resend's actual latest event as sent, delivered, opened, or clicked; engagement is monotonic, so a later lower-level event cannot downgrade an opened/clicked contact. Hard bounces, complaints, and suppression remain higher priority and retain the existing permanent/soft-bounce handling.
 
 Open and click tracking are domain-level settings in Resend, not per-message fields in POST /emails. Confirm open_tracking and click_tracking are enabled for the exact sending domain in Resend → Domains → Configuration. Do not change these settings through the agent: the domain may also be used for other email types. Open tracking is approximate because privacy features and image blocking can prevent or proxy the tracking pixel; clicks require click tracking to be enabled. The current agent sync reads Resend's latest event only, not a complete historical event stream.
+
+## Learning loop (added 24 Dec 2026)
+
+The agent learns deterministically from its own CRM outcomes — no AI calls
+and no new service. State stays in the existing Dataverse campaign contacts:
+source URL, category, discovery date, send timestamp, Resend id and last
+delivery status were already persisted per contact, and the collector now
+also records the discovery query template in the contact description.
+
+On every collect/send/report run, `learning_loop.py` derives rolling 7-day
+and 28-day baselines (found, verified, sent, delivered, opened, clicked,
+bounced, complained) overall and per source host, discovery query and
+category. Replies are reported as explicitly unavailable: Resend's
+`last_event` has no reply event and no inbound mailbox is connected.
+
+Safe adaptation, all bounded and logged to the learning journal
+(`LEARNING_JOURNAL {...}` lines in the run log, embedded in the daily
+report, and emailed to the owner weekly on Mondays 09:00 São Paulo by
+`serviceapp-sp-learning-weekly.yml`; `agent_crm.py learning-report` prints
+it without sending anything):
+
+- Source/query/category weights in [0.25, 2.0] from 28-day yield; zero
+  verified yield downweights to the floor, converting segments upweight,
+  insufficient evidence (<3 found and <3 sent) stays at 1.0. Downweighted
+  queries/categories keep an exploration slot (1 in 5) so recovery is
+  noticed. Every weight change is journalled with its reason and numbers.
+- Verification tightens with the recent bounce rate: tier 1 at >=5%
+  bounces (min 10 sends in 7d/28d) holds unverified role addresses;
+  tier 2 at >=10% also holds unverified company addresses and role
+  addresses. Holds are not suppressions — the contact stays `new` and is
+  reconsidered when the rate recovers. Personal addresses (Gmail etc.)
+  are never held or rejected for being personal.
+- Guardrails unchanged or stricter: warmup cap 5/day, hard cap 20/day
+  (learning can never raise it), pause on any complaint in 7 days or
+  >20% bounces with >=20 sends in 7 days, suppressed/bounced/complained
+  addresses never mailed, duplicate emails in a batch sent once,
+  `List-Unsubscribe` header on every prospect email, and a minimum
+  60-second spacing between sends (90s/120s at verification tier 1/2)
+  that environment variables cannot lower. Sender (`EMAIL_FROM`) is
+  unchanged.
