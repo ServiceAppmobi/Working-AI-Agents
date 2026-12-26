@@ -24,13 +24,32 @@ DATE = NOW.date().isoformat()
 UA = "ServiceApp-Growth-Readiness-Audit/1.0 (+https://github.com/ServiceAppmobi/Working-AI-Agents)"
 
 
+def _eval_constant(node):
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        for value in node.values:
+            try:
+                result = _eval_constant(value)
+            except ValueError:
+                continue
+            if result:
+                return result
+        raise ValueError("no truthy operand in constant expression")
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("getenv", "get")
+            and node.args and isinstance(node.args[0], ast.Constant)):
+        return os.environ.get(node.args[0].value)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _eval_constant(node.left) + _eval_constant(node.right)
+    return ast.literal_eval(node)
+
+
 def read_constant(path: Path, name: str):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-                return ast.literal_eval(node.value)
+                return _eval_constant(node.value)
     raise ValueError(f"Could not read literal constant {name} from {path}")
 
 

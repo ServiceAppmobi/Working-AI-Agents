@@ -30,7 +30,11 @@ QUERIES = {
 UA = "ServiceApp-Growth-Prospect-Research/1.0"
 
 def search(query: str, max_results: int = 10) -> list[dict]:
-    from ddgs import DDGS
+    try:
+        from ddgs import DDGS
+    except ImportError:
+        print("Search warning: ddgs not installed", file=sys.stderr)
+        return []
 
     last_exc: Exception | None = None
     for backend in ("yandex", "duckduckgo", "bing", "brave", "yahoo"):
